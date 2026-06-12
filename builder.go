@@ -468,6 +468,13 @@ func (qb *QueryBuilder) checkSafety(b Backend) {
 // ═══════════════════════════════════════════
 
 func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int, args *[]any) {
+	// MSSQL OFFSET/FETCH 强制要求前置 ORDER BY
+	if (qb.limitVal != nil || qb.offsetVal != nil) && len(qb.orderBy) == 0 {
+		if _, ok := b.(*mssqlBackend); ok {
+			panic("graft: MSSQL OFFSET/FETCH requires ORDER BY clause")
+		}
+	}
+
 	sb.WriteString("SELECT ")
 
 	hasCols := len(qb.columns) > 0

@@ -232,10 +232,11 @@ func TestLimitOffset(t *testing.T) {
 func TestLimitOffsetMssql(t *testing.T) {
 	sql, args := Select("*").
 		From("users").
+		OrderBy("id", SortAsc).
 		Limit(10).Offset(20).
 		Build(Mssql)
 	eq(t, "limit offset mssql", sql, args,
-		"SELECT * FROM [users] OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY", nil)
+		"SELECT * FROM [users] ORDER BY [id] ASC OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY", nil)
 }
 
 // ─── 9. WHERE 分组 ───
@@ -724,4 +725,24 @@ func TestJoinCTERequiresAlias(t *testing.T) {
 	Select("*").From("a").
 		WithCTE("cte", Select("*").From("b")).
 		JoinCTE("cte", "")
+}
+
+// ─── 32. MSSQL OFFSET/FETCH 缺 ORDER BY panic ───
+
+func TestMssqlLimitRequiresOrderBy(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("MSSQL LIMIT without ORDER BY should panic")
+		}
+	}()
+	Select("*").From("users").Limit(10).Build(Mssql)
+}
+
+func TestMssqlOffsetRequiresOrderBy(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("MSSQL OFFSET without ORDER BY should panic")
+		}
+	}()
+	Select("*").From("users").Offset(20).Build(Mssql)
 }
