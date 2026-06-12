@@ -44,6 +44,10 @@ type QueryBuilder struct {
 	// CTE
 	ctes []cteNode
 
+	// 列引用控制（Phase 2）
+	quoteColumns bool // true = SELECT 列做智能引用（SelectIdent 启用）
+	quoteGroupBy bool // true = GROUP BY 列做智能引用（GroupByIdent 启用）
+
 	// 安全开关
 	allowUnsafeUpdate bool
 	allowUnsafeDelete bool
@@ -75,6 +79,27 @@ func Select(columns ...string) *QueryBuilder {
 //   - 若列名是表达式（如 "COUNT(*)"），仍用 Select 或 SelectRaw 均可。
 func SelectRaw(columns ...string) *QueryBuilder {
 	return &QueryBuilder{selectMode: true, columns: columns}
+}
+
+// SelectIdent 创建一个 SELECT 查询，对列名做智能引用。
+//
+// 引用规则：
+//   - 简单标识符（如 "id"）→ `id`
+//   - 合格标识符（如 "d.name"）→ `d`.`name`
+//   - "expr AS alias" → expr 保持原样 + alias 引用
+//   - 纯表达式 → 保持原样
+//
+// 与 Select 的关系：
+//   - Select() 列字符串原样输出（graft 7 号方案决策）
+//   - SelectIdent() 对列做智能引用，行为可预测
+//
+// 示例：
+//
+//	SelectIdent("id", "name")              // SELECT `id`, `name`
+//	SelectIdent("d.name AS dept")          // SELECT `d`.`name` AS `dept`
+//	SelectIdent("COUNT(*) AS cnt")         // SELECT COUNT(*) AS `cnt`
+func SelectIdent(columns ...string) *QueryBuilder {
+	return &QueryBuilder{selectMode: true, columns: columns, quoteColumns: true}
 }
 
 // InsertInto 创建一个 INSERT 语句。
@@ -129,6 +154,7 @@ func (qb *QueryBuilder) AndWhere(column string) *WhereAdder {
 		parent:    qb,
 		column:    column,
 		logic:     LogicAnd,
+		role:      colRoleIdent,
 	}
 }
 
@@ -138,6 +164,30 @@ func (qb *QueryBuilder) OrWhere(column string) *WhereAdder {
 		parent:    qb,
 		column:    column,
 		logic:     LogicOr,
+		role:      colRoleIdent,
+	}
+}
+
+// AndWhereExpr 添加一个表达式条件（不引用列名）。
+// 适用于函数表达式如 YEAR(created_at)、SUM(amount) 等。
+func (qb *QueryBuilder) AndWhereExpr(column string) *WhereAdder {
+	return &WhereAdder{
+		collector: qb,
+		parent:    qb,
+		column:    column,
+		logic:     LogicAnd,
+		role:      colRoleExpr,
+	}
+}
+
+// OrWhereExpr 添加一个 OR 表达式条件（不引用列名）。
+func (qb *QueryBuilder) OrWhereExpr(column string) *WhereAdder {
+	return &WhereAdder{
+		collector: qb,
+		parent:    qb,
+		column:    column,
+		logic:     LogicOr,
+		role:      colRoleExpr,
 	}
 }
 
@@ -339,6 +389,29 @@ func (qb *QueryBuilder) OrderBySafe(column string, dir SortOrder, allowed []stri
 
 func (qb *QueryBuilder) GroupBy(columns ...string) *QueryBuilder {
 	qb.groupBy = columns
+	qb.quoteGroupBy = false
+	return qb
+}
+
+// GroupByIdent 设置 GROUP BY 子句，对列名做智能引用。
+//
+// 引用规则：
+//   - 简单标识符（如 "dept"）→ `dept`
+//   - 合格标识符（如 "d.name"）→ `d`.`name`
+//   - 其他 → 原样输出
+//
+// 与 GroupBy 的关系：
+//   - GroupBy() 列字符串原样输出（graft 7 号方案决策）
+//   - GroupByIdent() 对列做智能引用
+//
+// 示例：
+//
+//	GroupByIdent("dept")        // GROUP BY `dept`
+//	GroupByIdent("d.name")      // GROUP BY `d`.`name`
+//	GroupByIdent("YEAR(date)")  // GROUP BY YEAR(date)
+func (qb *QueryBuilder) GroupByIdent(columns ...string) *QueryBuilder {
+	qb.groupBy = columns
+	qb.quoteGroupBy = true
 	return qb
 }
 
@@ -504,7 +577,11 @@ func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString(col)
+			if qb.quoteColumns {
+				sb.WriteString(quoteColumnExpr(b, col))
+			} else {
+				sb.WriteString(col)
+			}
 		}
 		for i, ss := range qb.selectSubs {
 			if hasCols || i > 0 {
@@ -550,7 +627,16 @@ func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int
 	// GROUP BY
 	if len(qb.groupBy) > 0 {
 		sb.WriteString(" GROUP BY ")
-		sb.WriteString(strings.Join(qb.groupBy, ", "))
+		for i, col := range qb.groupBy {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if qb.quoteGroupBy {
+				sb.WriteString(quoteIdentPart(b, col))
+			} else {
+				sb.WriteString(col)
+			}
+		}
 	}
 
 	// HAVING
@@ -784,42 +870,42 @@ func (qb *QueryBuilder) buildCTEs(b Backend, idx *int) (string, []any) {
 func (qb *QueryBuilder) addWhere(col string, op Op, val any, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindColumn{col, op, val},
+		kind:  whereKindColumn{col, op, val, false},
 	})
 }
 
 func (qb *QueryBuilder) addWhereIn(col string, vals []any, negated bool, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindIn{col, vals, negated},
+		kind:  whereKindIn{col, vals, negated, false},
 	})
 }
 
 func (qb *QueryBuilder) addWhereIsNull(col string, negated bool, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindIsNull{col, negated},
+		kind:  whereKindIsNull{col, negated, false},
 	})
 }
 
 func (qb *QueryBuilder) addWhereBetween(col string, low, high any, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindBetween{col, low, high},
+		kind:  whereKindBetween{col, low, high, false},
 	})
 }
 
 func (qb *QueryBuilder) addWhereSubquery(col string, sub *QueryBuilder, op Op, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindSubquery{col, op, sub},
+		kind:  whereKindSubquery{col, op, sub, false},
 	})
 }
 
 func (qb *QueryBuilder) addWhereInSubquery(col string, sub *QueryBuilder, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindInSubquery{col, sub},
+		kind:  whereKindInSubquery{col, sub, false},
 	})
 }
 
@@ -840,8 +926,132 @@ func (qb *QueryBuilder) addWhereGroup(groups []whereGroup, logic LogicOp) {
 func (qb *QueryBuilder) addWhereColumnRef(col string, op Op, refCol string, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindColumnRef{col, op, refCol},
+		kind:  whereKindColumnRef{col, op, refCol, false},
 	})
+}
+
+// ─── Expr 版本（列名是表达式，不引用） ───
+
+func (qb *QueryBuilder) addWhereExpr(col string, op Op, val any, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindColumn{col, op, val, true},
+	})
+}
+
+func (qb *QueryBuilder) addWhereExprIn(col string, vals []any, negated bool, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindIn{col, vals, negated, true},
+	})
+}
+
+func (qb *QueryBuilder) addWhereExprIsNull(col string, negated bool, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindIsNull{col, negated, true},
+	})
+}
+
+func (qb *QueryBuilder) addWhereExprBetween(col string, low, high any, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindBetween{col, low, high, true},
+	})
+}
+
+func (qb *QueryBuilder) addWhereExprSubquery(col string, sub *QueryBuilder, op Op, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindSubquery{col, op, sub, true},
+	})
+}
+
+func (qb *QueryBuilder) addWhereExprInSubquery(col string, sub *QueryBuilder, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindInSubquery{col, sub, true},
+	})
+}
+
+func (qb *QueryBuilder) addWhereExprColumnRef(col string, op Op, refCol string, logic LogicOp) {
+	qb.wheres = append(qb.wheres, whereGroup{
+		logic: logic,
+		kind:  whereKindColumnRef{col, op, refCol, true},
+	})
+}
+
+// ═══════════════════════════════════════════
+// Phase 2: 列引用辅助函数
+// ═══════════════════════════════════════════
+
+// quoteColumnExpr 对 SELECT/GROUP BY 列做智能引用。
+// 处理规则：
+//   1. 若含 " AS " 关键字 → 分别处理左右两侧
+//   2. 若含 "." → 用 quoteQualifiedColumn 分段引用
+//   3. 若为简单标识符 → 用 QuoteIdent 引用
+//   4. 否则 → 原样输出（表达式）
+func quoteColumnExpr(b Backend, col string) string {
+	col = strings.TrimSpace(col)
+
+	// 规则 1: 处理 "expr AS alias"
+	if asIdx := findASKeyword(col); asIdx >= 0 {
+		left := strings.TrimSpace(col[:asIdx])
+		right := strings.TrimSpace(col[asIdx+4:]) // 跳过 " AS "
+		return quoteIdentPart(b, left) + " AS " + quoteIdentPart(b, right)
+	}
+
+	return quoteIdentPart(b, col)
+}
+
+// quoteIdentPart 引用单个列元素（或保持表达式原样）。
+func quoteIdentPart(b Backend, s string) string {
+	// 规则 2: 合格标识符 "t.col"
+	if strings.Contains(s, ".") {
+		return quoteQualifiedColumn(b, s)
+	}
+	// 规则 3: 简单标识符
+	if isSimpleIdent(s) {
+		return b.QuoteIdent(s)
+	}
+	// 规则 4: 表达式，原样输出
+	return s
+}
+
+// findASKeyword 查找 " AS " 关键字（大小写不敏感，空格分隔）。
+// 要求 " AS " 两端都有空格，避免误匹配列名中的 "as"。
+// 返回索引，-1 表示未找到。
+func findASKeyword(s string) int {
+	upper := strings.ToUpper(s)
+	needle := " AS "
+	for i := 0; i <= len(upper)-len(needle); i++ {
+		if upper[i:i+len(needle)] == needle {
+			return i
+		}
+	}
+	return -1
+}
+
+// isSimpleIdent 判断字符串是否为简单 SQL 标识符。
+// 规则：纯字母数字下划线，且首字符不能是数字。
+func isSimpleIdent(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z':
+		case c >= 'A' && c <= 'Z':
+		case c == '_':
+		case c >= '0' && c <= '9':
+			if i == 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (qb *QueryBuilder) addWhereRaw(column string, sql string, args []any, logic LogicOp) {

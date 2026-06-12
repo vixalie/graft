@@ -1003,3 +1003,329 @@ func TestRecursiveCTESecondIsRecursive(t *testing.T) {
 		t.Errorf("RECURSIVE keyword should appear when any CTE is recursive, got: %s", sql)
 	}
 }
+
+// ─── 45. AndWhereExpr / OrWhereExpr — 函数表达式不引用 ───
+
+func TestAndWhereExprMysql(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndWhereExpr("YEAR(created_at)").Eq(2024).
+		Build()
+	eq(t, "and where expr mysql", sql, args,
+		"SELECT * FROM `orders` WHERE YEAR(created_at) = ?", []any{2024})
+}
+
+func TestAndWhereExprPostgres(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndWhereExpr("YEAR(created_at)").Eq(2024).
+		Build(Postgres)
+	eq(t, "and where expr postgres", sql, args,
+		`SELECT * FROM "orders" WHERE YEAR(created_at) = $1`, []any{2024})
+}
+
+func TestOrWhereExpr(t *testing.T) {
+	sql, args := Select("*").From("users").
+		OrWhereExpr("UPPER(name)").Eq("ALICE").
+		Build(Postgres)
+	eq(t, "or where expr", sql, args,
+		`SELECT * FROM "users" WHERE UPPER(name) = $1`, []any{"ALICE"})
+}
+
+func TestHavingExprBugFix(t *testing.T) {
+	// 这是方案调研中识别的核心 Bug：HAVING 中函数表达式被错误引用
+	sql, args := Select("dept", "COUNT(*) AS cnt").From("users").
+		GroupBy("dept").
+		Having(func(g *GroupBuilder) {
+			g.AndWhereExpr("SUM(amount)").Gt(1000)
+		}).
+		Build(Postgres)
+	eq(t, "having expr bug fix", sql, args,
+		`SELECT dept, COUNT(*) AS cnt FROM "users" GROUP BY dept HAVING SUM(amount) > $1`, []any{1000})
+}
+
+func TestHavingExprMultiple(t *testing.T) {
+	// 多个 expr 条件 + 与 AndWhere 混用
+	sql, args := Select("dept").From("orders").
+		GroupBy("dept").
+		Having(func(g *GroupBuilder) {
+			g.AndWhereExpr("SUM(amount)").Gt(1000)
+			g.AndWhereExpr("COUNT(*)").Gte(5)
+		}).
+		Build()
+	eq(t, "having expr multiple", sql, args,
+		"SELECT dept FROM `orders` GROUP BY dept HAVING SUM(amount) > ? AND COUNT(*) >= ?",
+		[]any{1000, 5})
+}
+
+func TestWhereExprWithIn(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndWhereExpr("UPPER(name)").In("ALICE", "BOB").
+		Build(Postgres)
+	eq(t, "where expr with in", sql, args,
+		`SELECT * FROM "users" WHERE UPPER(name) IN ($1, $2)`, []any{"ALICE", "BOB"})
+}
+
+func TestWhereExprWithBetween(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndWhereExpr("YEAR(created_at)").Between(2020, 2024).
+		Build(Postgres)
+	eq(t, "where expr with between", sql, args,
+		`SELECT * FROM "orders" WHERE YEAR(created_at) BETWEEN $1 AND $2`, []any{2020, 2024})
+}
+
+func TestWhereExprWithIsNull(t *testing.T) {
+	sql, args := Select("*").From("events").
+		AndWhereExpr("JSON_EXTRACT(data, '$.deleted')").IsNull().
+		Build(Mysql)
+	eq(t, "where expr with is null", sql, args,
+		"SELECT * FROM `events` WHERE JSON_EXTRACT(data, '$.deleted') IS NULL", nil)
+}
+
+func TestWhereExprMixed(t *testing.T) {
+	// 标识符 + 表达式混用
+	sql, args := Select("*").From("users").
+		AndWhere("status").Eq("active").
+		AndWhereExpr("YEAR(created_at)").Eq(2024).
+		Build(Postgres)
+	eq(t, "where mixed ident and expr", sql, args,
+		`SELECT * FROM "users" WHERE "status" = $1 AND YEAR(created_at) = $2`,
+		[]any{"active", 2024})
+}
+
+func TestGroupBuilderAndWhereExpr(t *testing.T) {
+	// GroupBuilder 中 AndWhereExpr
+	sql, args := Select("*").From("users").
+		AndGroup(func(g *GroupBuilder) {
+			g.AndWhereExpr("UPPER(name)").Eq("ALICE")
+			g.AndWhereExpr("LOWER(email)").Eq("a@b.com")
+		}).
+		Build(Postgres)
+	eq(t, "group builder and where expr", sql, args,
+		`SELECT * FROM "users" WHERE (UPPER(name) = $1 AND LOWER(email) = $2)`,
+		[]any{"ALICE", "a@b.com"})
+}
+
+func TestHavingExprWithSubquery(t *testing.T) {
+	// 子查询中用 expr
+	sub := Select("MAX(amount)").From("orders").AndWhereExpr("YEAR(date)").Eq(2024)
+	sql, args := Select("*").From("users").
+		AndWhereExpr("balance").EqSubquery(sub).
+		Build(Postgres)
+	eq(t, "having/where expr with subquery", sql, args,
+		`SELECT * FROM "users" WHERE balance = (SELECT MAX(amount) FROM "orders" WHERE YEAR(date) = $1)`,
+		[]any{2024})
+}
+
+func TestExprInSubquery(t *testing.T) {
+	// 表达式列 IN 子查询
+	sub := Select("user_id").From("events").
+		AndWhereExpr("YEAR(occurred_at)").Eq(2024)
+	sql, args := Select("*").From("orders").
+		AndWhereExpr("user_id").InSubquery(sub).
+		Build(Postgres)
+	eq(t, "expr in subquery", sql, args,
+		`SELECT * FROM "orders" WHERE user_id IN (SELECT user_id FROM "events" WHERE YEAR(occurred_at) = $1)`,
+		[]any{2024})
+}
+
+// 回归测试：确保现有 AndWhere 行为不变
+func TestAndWhereRegression(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndWhere("status").Eq("active").
+		AndWhere("age").Gt(18).
+		Build()
+	eq(t, "and where regression", sql, args,
+		"SELECT * FROM `users` WHERE `status` = ? AND `age` > ?", []any{"active", 18})
+}
+
+// ─── 46. SelectIdent / GroupByIdent — Phase 2 列引用 ───
+
+func TestSelectIdentSimple(t *testing.T) {
+	// 简单列名引用
+	sql, _ := SelectIdent("id", "name").From("users").Build()
+	eq(t, "select ident simple", sql, nil,
+		"SELECT `id`, `name` FROM `users`", nil)
+}
+
+func TestSelectIdentPostgres(t *testing.T) {
+	sql, _ := SelectIdent("id", "name").From("users").Build(Postgres)
+	eq(t, "select ident postgres", sql, nil,
+		`SELECT "id", "name" FROM "users"`, nil)
+}
+
+func TestSelectIdentMssql(t *testing.T) {
+	sql, _ := SelectIdent("id", "name").From("users").Build(Mssql)
+	eq(t, "select ident mssql", sql, nil,
+		"SELECT [id], [name] FROM [users]", nil)
+}
+
+func TestSelectIdentQualified(t *testing.T) {
+	// 合格标识符引用
+	sql, _ := SelectIdent("d.name").From("users", "d").Build()
+	eq(t, "select ident qualified", sql, nil,
+		"SELECT `d`.`name` FROM `users` AS d", nil)
+}
+
+func TestSelectIdentWithAlias(t *testing.T) {
+	// 简单列名 + 别名
+	sql, _ := SelectIdent("name AS username").From("users").Build()
+	eq(t, "select ident with alias", sql, nil,
+		"SELECT `name` AS `username` FROM `users`", nil)
+}
+
+func TestSelectIdentQualifiedAlias(t *testing.T) {
+	// 合格标识符 + 别名
+	sql, _ := SelectIdent("d.name AS dept_name").From("users", "d").Build()
+	eq(t, "select ident qualified alias", sql, nil,
+		"SELECT `d`.`name` AS `dept_name` FROM `users` AS d", nil)
+}
+
+func TestSelectIdentExprAlias(t *testing.T) {
+	// 表达式 + 别名：表达式保持原样，别名引用
+	sql, _ := SelectIdent("COUNT(*) AS cnt").From("orders").GroupBy("dept").Build()
+	eq(t, "select ident expr alias", sql, nil,
+		"SELECT COUNT(*) AS `cnt` FROM `orders` GROUP BY dept", nil)
+}
+
+func TestSelectIdentExpr(t *testing.T) {
+	// 纯表达式不引用
+	sql, _ := SelectIdent("MAX(amount)").From("orders").Build()
+	eq(t, "select ident expr", sql, nil,
+		"SELECT MAX(amount) FROM `orders`", nil)
+}
+
+func TestGroupByIdent(t *testing.T) {
+	// GROUP BY 列引用
+	sql, _ := Select("dept", "COUNT(*) AS cnt").From("users").
+		GroupByIdent("dept").Build()
+	eq(t, "group by ident", sql, nil,
+		"SELECT dept, COUNT(*) AS cnt FROM `users` GROUP BY `dept`", nil)
+}
+
+func TestGroupByIdentQualified(t *testing.T) {
+	// GROUP BY 合格标识符引用
+	sql, _ := Select("d.dept", "COUNT(*) AS cnt").From("users", "d").
+		GroupByIdent("d.dept").Build(Postgres)
+	eq(t, "group by ident qualified", sql, nil,
+		`SELECT d.dept, COUNT(*) AS cnt FROM "users" AS d GROUP BY "d"."dept"`, nil)
+}
+
+// ─── 47. Phase 1 + 2 边界场景 ───
+
+// Expr + 空 In 跳过
+func TestExprEmptyIn(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndWhereExpr("UPPER(name)").In().Build()
+	eq(t, "expr empty in", sql, args, "SELECT * FROM `users`", nil)
+}
+
+// Expr + NotIn
+func TestExprNotIn(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndWhereExpr("UPPER(name)").NotIn("A", "B").
+		Build(Postgres)
+	eq(t, "expr not in", sql, args,
+		`SELECT * FROM "users" WHERE UPPER(name) NOT IN ($1, $2)`, []any{"A", "B"})
+}
+
+// Expr + EqOpt (零值跳过)
+func TestExprEqOpt(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndWhereExpr("YEAR(created_at)").EqOpt(0).
+		AndWhereExpr("MONTH(created_at)").EqOpt(12).
+		Build(Postgres)
+	eq(t, "expr eq opt", sql, args,
+		`SELECT * FROM "users" WHERE MONTH(created_at) = $1`, []any{12})
+}
+
+// GroupBuilder 中 OrWhereExpr
+func TestOrWhereExprGroup(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndGroup(func(g *GroupBuilder) {
+			g.OrWhereExpr("UPPER(name)").Eq("ALICE")
+			g.OrWhereExpr("LOWER(email)").Eq("a@b.com")
+		}).Build(Postgres)
+	eq(t, "group or where expr", sql, args,
+		`SELECT * FROM "users" WHERE (UPPER(name) = $1 OR LOWER(email) = $2)`,
+		[]any{"ALICE", "a@b.com"})
+}
+
+// SelectIdent 混用多类型
+func TestSelectIdentMixed(t *testing.T) {
+	sql, _ := SelectIdent("id", "d.name AS dept", "COUNT(*) AS cnt").
+		From("users", "d").Build()
+	eq(t, "select ident mixed", sql, nil,
+		"SELECT `id`, `d`.`name` AS `dept`, COUNT(*) AS `cnt` FROM `users` AS d", nil)
+}
+
+// SelectIdent + SelectSubquery 共存
+func TestSelectIdentWithSubquery(t *testing.T) {
+	inner := Select("MAX(age)").From("profiles").AndWhere("active").Eq(true)
+	sql, args := SelectIdent("id").From("users").
+		SelectSubquery(inner, "max_age").Build(Postgres)
+	eq(t, "select ident with subquery", sql, args,
+		`SELECT "id", (SELECT MAX(age) FROM "profiles" WHERE "active" = $1) AS "max_age" FROM "users"`,
+		[]any{true})
+}
+
+// SelectIdent() 无列 = SELECT *
+func TestSelectIdentStar(t *testing.T) {
+	sql, args := SelectIdent().From("users").Build()
+	eq(t, "select ident star", sql, args, "SELECT * FROM `users`", nil)
+}
+
+// GroupByIdent 中表达式保持原样
+func TestGroupByIdentExpr(t *testing.T) {
+	sql, _ := Select("dept").From("users").
+		GroupByIdent("dept", "YEAR(created_at)").Build(Postgres)
+	eq(t, "group by ident expr", sql, nil,
+		`SELECT dept FROM "users" GROUP BY "dept", YEAR(created_at)`, nil)
+}
+
+// 内部辅助函数：findASKeyword
+func TestFindASKeyword(t *testing.T) {
+	if idx := findASKeyword("name AS alias"); idx != 4 {
+		t.Errorf("findASKeyword('name AS alias') = %d, want 4", idx)
+	}
+	if idx := findASKeyword("name as alias"); idx != 4 {
+		t.Errorf("findASKeyword('name as alias') = %d, want 4", idx)
+	}
+	if idx := findASKeyword("nameAsAlias"); idx != -1 {
+		t.Errorf("findASKeyword('nameAsAlias') = %d, want -1", idx)
+	}
+}
+
+// 内部辅助函数：isSimpleIdent
+func TestIsSimpleIdent(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"id", true},
+		{"name", true},
+		{"dept_name", true},
+		{"_private", true},
+		{"1st", false},
+		{"col name", false},
+		{"COUNT(*)", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		got := isSimpleIdent(c.input)
+		if got != c.want {
+			t.Errorf("isSimpleIdent(%q) = %v, want %v", c.input, got, c.want)
+		}
+	}
+}
+
+// 回归测试：确保现有 Select/GroupBy 行为不变
+func TestSelectAndGroupByUnchanged(t *testing.T) {
+	// Select 保持原始字符串语义（不引用）
+	sql, _ := Select("id", "name").From("users").Build()
+	eq(t, "select unchanged", sql, nil,
+		"SELECT id, name FROM `users`", nil)
+
+	// GroupBy 保持原始字符串语义（不引用）
+	sql, _ = Select("dept", "COUNT(*) AS cnt").From("users").GroupBy("dept").Build()
+	eq(t, "group by unchanged", sql, nil,
+		"SELECT dept, COUNT(*) AS cnt FROM `users` GROUP BY dept", nil)
+}

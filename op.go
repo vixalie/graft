@@ -95,6 +95,14 @@ const (
 	ConflictDoUpdate  ConflictAction = "DO UPDATE"
 )
 
+// columnRole 标记列名的语义类型。
+type columnRole int
+
+const (
+	colRoleIdent columnRole = iota // 标识符 — 需 QuoteIdent 引用
+	colRoleExpr                    // 表达式 — 不引用，原样输出
+)
+
 // setClause 表示 SET 子句的一列。
 type setClause struct {
 	column     string

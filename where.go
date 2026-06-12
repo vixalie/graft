@@ -16,6 +16,7 @@ type whereKindColumn struct {
 	column string
 	op     Op
 	val    any
+	expr   bool // true = 表达式，不引用；false = 标识符，引用
 }
 
 func (k whereKindColumn) isWhereKind() {}
@@ -24,6 +25,7 @@ type whereKindIn struct {
 	column  string
 	vals    []any
 	negated bool
+	expr    bool // true = 表达式，不引用
 }
 
 func (k whereKindIn) isWhereKind() {}
@@ -31,6 +33,7 @@ func (k whereKindIn) isWhereKind() {}
 type whereKindIsNull struct {
 	column  string
 	negated bool
+	expr    bool // true = 表达式，不引用
 }
 
 func (k whereKindIsNull) isWhereKind() {}
@@ -39,6 +42,7 @@ type whereKindBetween struct {
 	column string
 	low    any
 	high   any
+	expr   bool // true = 表达式，不引用
 }
 
 func (k whereKindBetween) isWhereKind() {}
@@ -46,6 +50,7 @@ func (k whereKindBetween) isWhereKind() {}
 type whereKindInSubquery struct {
 	column string
 	sub    *QueryBuilder
+	expr   bool // true = 表达式，不引用
 }
 
 func (k whereKindInSubquery) isWhereKind() {}
@@ -54,6 +59,7 @@ type whereKindSubquery struct {
 	column string
 	op     Op
 	sub    *QueryBuilder
+	expr   bool // true = 表达式，不引用
 }
 
 func (k whereKindSubquery) isWhereKind() {}
@@ -75,6 +81,7 @@ type whereKindColumnRef struct {
 	column    string
 	op        Op
 	refColumn string
+	expr      bool // true = 表达式，不引用
 }
 
 func (k whereKindColumnRef) isWhereKind() {}
@@ -101,6 +108,15 @@ type whereCollector interface {
 	addWhereGroup(groups []whereGroup, logic LogicOp)
 	addWhereColumnRef(col string, op Op, refCol string, logic LogicOp)
 	addWhereRaw(column string, sql string, args []any, logic LogicOp)
+
+	// Expr 版本：列名是表达式，不引用
+	addWhereExpr(col string, op Op, val any, logic LogicOp)
+	addWhereExprIn(col string, vals []any, negated bool, logic LogicOp)
+	addWhereExprIsNull(col string, negated bool, logic LogicOp)
+	addWhereExprBetween(col string, low, high any, logic LogicOp)
+	addWhereExprSubquery(col string, sub *QueryBuilder, op Op, logic LogicOp)
+	addWhereExprInSubquery(col string, sub *QueryBuilder, logic LogicOp)
+	addWhereExprColumnRef(col string, op Op, refCol string, logic LogicOp)
 }
 
 // ─── WhereAdder ───
@@ -111,42 +127,111 @@ type WhereAdder struct {
 	parent    *QueryBuilder // nil 时表示在 GroupBuilder 上下文中，返回值被丢弃
 	column    string
 	logic     LogicOp
+	role      columnRole // 标识符 (默认) 或 表达式
+}
+
+// isExpr 返回当前 WhereAdder 是否处于表达式模式。
+func (w *WhereAdder) isExpr() bool {
+	return w.role == colRoleExpr
+}
+
+// addColumn 转发到 addWhere 或 addWhereExpr。
+func (w *WhereAdder) addColumn(op Op, val any) {
+	if w.isExpr() {
+		w.collector.addWhereExpr(w.column, op, val, w.logic)
+	} else {
+		w.collector.addWhere(w.column, op, val, w.logic)
+	}
+}
+
+// addIn 转发到 addWhereIn 或 addWhereExprIn。
+func (w *WhereAdder) addIn(vals []any, negated bool) {
+	if w.isExpr() {
+		w.collector.addWhereExprIn(w.column, vals, negated, w.logic)
+	} else {
+		w.collector.addWhereIn(w.column, vals, negated, w.logic)
+	}
+}
+
+// addIsNull 转发到 addWhereIsNull 或 addWhereExprIsNull。
+func (w *WhereAdder) addIsNull(negated bool) {
+	if w.isExpr() {
+		w.collector.addWhereExprIsNull(w.column, negated, w.logic)
+	} else {
+		w.collector.addWhereIsNull(w.column, negated, w.logic)
+	}
+}
+
+// addBetween 转发到 addWhereBetween 或 addWhereExprBetween。
+func (w *WhereAdder) addBetween(low, high any) {
+	if w.isExpr() {
+		w.collector.addWhereExprBetween(w.column, low, high, w.logic)
+	} else {
+		w.collector.addWhereBetween(w.column, low, high, w.logic)
+	}
+}
+
+// addSubquery 转发到 addWhereSubquery 或 addWhereExprSubquery。
+func (w *WhereAdder) addSubquery(sub *QueryBuilder, op Op) {
+	if w.isExpr() {
+		w.collector.addWhereExprSubquery(w.column, sub, op, w.logic)
+	} else {
+		w.collector.addWhereSubquery(w.column, sub, op, w.logic)
+	}
+}
+
+// addInSubquery 转发到 addWhereInSubquery 或 addWhereExprInSubquery。
+func (w *WhereAdder) addInSubquery(sub *QueryBuilder) {
+	if w.isExpr() {
+		w.collector.addWhereExprInSubquery(w.column, sub, w.logic)
+	} else {
+		w.collector.addWhereInSubquery(w.column, sub, w.logic)
+	}
+}
+
+// addColumnRef 转发到 addWhereColumnRef 或 addWhereExprColumnRef。
+func (w *WhereAdder) addColumnRef(refCol string, op Op) {
+	if w.isExpr() {
+		w.collector.addWhereExprColumnRef(w.column, op, refCol, w.logic)
+	} else {
+		w.collector.addWhereColumnRef(w.column, op, refCol, w.logic)
+	}
 }
 
 // ─── 值条件 ───
 
 func (w *WhereAdder) Eq(val any) *QueryBuilder {
-	w.collector.addWhere(w.column, OpEq, val, w.logic)
+	w.addColumn(OpEq, val)
 	return w.parent
 }
 
 func (w *WhereAdder) Neq(val any) *QueryBuilder {
-	w.collector.addWhere(w.column, OpNeq, val, w.logic)
+	w.addColumn(OpNeq, val)
 	return w.parent
 }
 
 func (w *WhereAdder) Gt(val any) *QueryBuilder {
-	w.collector.addWhere(w.column, OpGt, val, w.logic)
+	w.addColumn(OpGt, val)
 	return w.parent
 }
 
 func (w *WhereAdder) Gte(val any) *QueryBuilder {
-	w.collector.addWhere(w.column, OpGte, val, w.logic)
+	w.addColumn(OpGte, val)
 	return w.parent
 }
 
 func (w *WhereAdder) Lt(val any) *QueryBuilder {
-	w.collector.addWhere(w.column, OpLt, val, w.logic)
+	w.addColumn(OpLt, val)
 	return w.parent
 }
 
 func (w *WhereAdder) Lte(val any) *QueryBuilder {
-	w.collector.addWhere(w.column, OpLte, val, w.logic)
+	w.addColumn(OpLte, val)
 	return w.parent
 }
 
 func (w *WhereAdder) Like(val string) *QueryBuilder {
-	w.collector.addWhere(w.column, OpLike, val, w.logic)
+	w.addColumn(OpLike, val)
 	return w.parent
 }
 
@@ -204,12 +289,12 @@ func (w *WhereAdder) LikeOpt(val *string) *QueryBuilder {
 // ─── IS NULL ───
 
 func (w *WhereAdder) IsNull() *QueryBuilder {
-	w.collector.addWhereIsNull(w.column, false, w.logic)
+	w.addIsNull(false)
 	return w.parent
 }
 
 func (w *WhereAdder) IsNotNull() *QueryBuilder {
-	w.collector.addWhereIsNull(w.column, true, w.logic)
+	w.addIsNull(true)
 	return w.parent
 }
 
@@ -219,7 +304,7 @@ func (w *WhereAdder) In(vals ...any) *QueryBuilder {
 	if len(vals) == 0 {
 		return w.parent
 	}
-	w.collector.addWhereIn(w.column, vals, false, w.logic)
+	w.addIn(vals, false)
 	return w.parent
 }
 
@@ -227,63 +312,63 @@ func (w *WhereAdder) NotIn(vals ...any) *QueryBuilder {
 	if len(vals) == 0 {
 		return w.parent
 	}
-	w.collector.addWhereIn(w.column, vals, true, w.logic)
+	w.addIn(vals, true)
 	return w.parent
 }
 
 // ─── BETWEEN ───
 
 func (w *WhereAdder) Between(low, high any) *QueryBuilder {
-	w.collector.addWhereBetween(w.column, low, high, w.logic)
+	w.addBetween(low, high)
 	return w.parent
 }
 
 // ─── 子查询 ───
 
 func (w *WhereAdder) InSubquery(sub *QueryBuilder) *QueryBuilder {
-	w.collector.addWhereInSubquery(w.column, sub, w.logic)
+	w.addInSubquery(sub)
 	return w.parent
 }
 
 func (w *WhereAdder) EqSubquery(sub *QueryBuilder) *QueryBuilder {
-	w.collector.addWhereSubquery(w.column, sub, OpEq, w.logic)
+	w.addSubquery(sub, OpEq)
 	return w.parent
 }
 
 func (w *WhereAdder) GtSubquery(sub *QueryBuilder) *QueryBuilder {
-	w.collector.addWhereSubquery(w.column, sub, OpGt, w.logic)
+	w.addSubquery(sub, OpGt)
 	return w.parent
 }
 
 func (w *WhereAdder) GeSubquery(sub *QueryBuilder) *QueryBuilder {
-	w.collector.addWhereSubquery(w.column, sub, OpGte, w.logic)
+	w.addSubquery(sub, OpGte)
 	return w.parent
 }
 
 func (w *WhereAdder) LtSubquery(sub *QueryBuilder) *QueryBuilder {
-	w.collector.addWhereSubquery(w.column, sub, OpLt, w.logic)
+	w.addSubquery(sub, OpLt)
 	return w.parent
 }
 
 func (w *WhereAdder) LeSubquery(sub *QueryBuilder) *QueryBuilder {
-	w.collector.addWhereSubquery(w.column, sub, OpLte, w.logic)
+	w.addSubquery(sub, OpLte)
 	return w.parent
 }
 
 // ─── 列引用 ───
 
 func (w *WhereAdder) EqCol(col string) *QueryBuilder {
-	w.collector.addWhereColumnRef(w.column, OpEq, col, w.logic)
+	w.addColumnRef(col, OpEq)
 	return w.parent
 }
 
 func (w *WhereAdder) GtCol(col string) *QueryBuilder {
-	w.collector.addWhereColumnRef(w.column, OpGt, col, w.logic)
+	w.addColumnRef(col, OpGt)
 	return w.parent
 }
 
 func (w *WhereAdder) LtCol(col string) *QueryBuilder {
-	w.collector.addWhereColumnRef(w.column, OpLt, col, w.logic)
+	w.addColumnRef(col, OpLt)
 	return w.parent
 }
 
@@ -302,11 +387,22 @@ type GroupBuilder struct {
 }
 
 func (g *GroupBuilder) AndWhere(column string) *WhereAdder {
-	return &WhereAdder{collector: &groupAdapter{g}, column: column, logic: LogicAnd}
+	return &WhereAdder{collector: &groupAdapter{g}, column: column, logic: LogicAnd, role: colRoleIdent}
 }
 
 func (g *GroupBuilder) OrWhere(column string) *WhereAdder {
-	return &WhereAdder{collector: &groupAdapter{g}, column: column, logic: LogicOr}
+	return &WhereAdder{collector: &groupAdapter{g}, column: column, logic: LogicOr, role: colRoleIdent}
+}
+
+// AndWhereExpr 添加一个 AND 表达式条件（不引用列名）。
+// 适用于 HAVING 中聚合函数等函数表达式。
+func (g *GroupBuilder) AndWhereExpr(column string) *WhereAdder {
+	return &WhereAdder{collector: &groupAdapter{g}, column: column, logic: LogicAnd, role: colRoleExpr}
+}
+
+// OrWhereExpr 添加一个 OR 表达式条件（不引用列名）。
+func (g *GroupBuilder) OrWhereExpr(column string) *WhereAdder {
+	return &WhereAdder{collector: &groupAdapter{g}, column: column, logic: LogicOr, role: colRoleExpr}
 }
 
 func (g *GroupBuilder) AndGroup(fn func(*GroupBuilder)) *GroupBuilder {
@@ -337,42 +433,42 @@ type groupAdapter struct {
 func (a *groupAdapter) addWhere(col string, op Op, val any, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindColumn{col, op, val},
+		kind:  whereKindColumn{col, op, val, false},
 	})
 }
 
 func (a *groupAdapter) addWhereIn(col string, vals []any, negated bool, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindIn{col, vals, negated},
+		kind:  whereKindIn{col, vals, negated, false},
 	})
 }
 
 func (a *groupAdapter) addWhereIsNull(col string, negated bool, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindIsNull{col, negated},
+		kind:  whereKindIsNull{col, negated, false},
 	})
 }
 
 func (a *groupAdapter) addWhereBetween(col string, low, high any, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindBetween{col, low, high},
+		kind:  whereKindBetween{col, low, high, false},
 	})
 }
 
 func (a *groupAdapter) addWhereSubquery(col string, sub *QueryBuilder, op Op, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindSubquery{col, op, sub},
+		kind:  whereKindSubquery{col, op, sub, false},
 	})
 }
 
 func (a *groupAdapter) addWhereInSubquery(col string, sub *QueryBuilder, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindInSubquery{col, sub},
+		kind:  whereKindInSubquery{col, sub, false},
 	})
 }
 
@@ -393,7 +489,7 @@ func (a *groupAdapter) addWhereGroup(groups []whereGroup, logic LogicOp) {
 func (a *groupAdapter) addWhereColumnRef(col string, op Op, refCol string, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindColumnRef{col, op, refCol},
+		kind:  whereKindColumnRef{col, op, refCol, false},
 	})
 }
 
@@ -401,6 +497,57 @@ func (a *groupAdapter) addWhereRaw(column string, sql string, args []any, logic 
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
 		kind:  whereKindRaw{column: column, sql: sql, args: args},
+	})
+}
+
+// ─── Expr 版本（列名是表达式，不引用） ───
+
+func (a *groupAdapter) addWhereExpr(col string, op Op, val any, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindColumn{col, op, val, true},
+	})
+}
+
+func (a *groupAdapter) addWhereExprIn(col string, vals []any, negated bool, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindIn{col, vals, negated, true},
+	})
+}
+
+func (a *groupAdapter) addWhereExprIsNull(col string, negated bool, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindIsNull{col, negated, true},
+	})
+}
+
+func (a *groupAdapter) addWhereExprBetween(col string, low, high any, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindBetween{col, low, high, true},
+	})
+}
+
+func (a *groupAdapter) addWhereExprSubquery(col string, sub *QueryBuilder, op Op, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindSubquery{col, op, sub, true},
+	})
+}
+
+func (a *groupAdapter) addWhereExprInSubquery(col string, sub *QueryBuilder, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindInSubquery{col, sub, true},
+	})
+}
+
+func (a *groupAdapter) addWhereExprColumnRef(col string, op Op, refCol string, logic LogicOp) {
+	a.group.groups = append(a.group.groups, whereGroup{
+		logic: logic,
+		kind:  whereKindColumnRef{col, op, refCol, true},
 	})
 }
 
@@ -449,16 +596,26 @@ func buildWhereGroups(groups []whereGroup, b Backend, idx *int) (string, []any) 
 	return sb.String(), args
 }
 
+// renderColumn 渲染列名：expr=true 时原样输出，否则按 Backend 引用。
+// 用于 buildSingleWhere 中所有带 column 字段的 whereKind 类型。
+func renderColumn(b Backend, expr bool, col string) string {
+	if expr {
+		return col
+	}
+	return b.QuoteIdent(col)
+}
+
 func buildSingleWhere(w whereGroup, b Backend, idx *int) (string, []any) {
 	switch k := w.kind.(type) {
 	case whereKindColumn:
-		sql := fmt.Sprintf("%s %s %s", b.QuoteIdent(k.column), k.op, b.Placeholder(*idx))
+		col := renderColumn(b, k.expr, k.column)
+		sql := fmt.Sprintf("%s %s %s", col, k.op, b.Placeholder(*idx))
 		*idx++
 		return sql, []any{k.val}
 
 	case whereKindIn:
 		var sb strings.Builder
-		sb.WriteString(b.QuoteIdent(k.column))
+		sb.WriteString(renderColumn(b, k.expr, k.column))
 		if k.negated {
 			sb.WriteString(" NOT")
 		}
@@ -474,26 +631,30 @@ func buildSingleWhere(w whereGroup, b Backend, idx *int) (string, []any) {
 		return sb.String(), k.vals
 
 	case whereKindIsNull:
+		col := renderColumn(b, k.expr, k.column)
 		if k.negated {
-			return fmt.Sprintf("%s IS NOT NULL", b.QuoteIdent(k.column)), nil
+			return fmt.Sprintf("%s IS NOT NULL", col), nil
 		}
-		return fmt.Sprintf("%s IS NULL", b.QuoteIdent(k.column)), nil
+		return fmt.Sprintf("%s IS NULL", col), nil
 
 	case whereKindBetween:
+		col := renderColumn(b, k.expr, k.column)
 		sql := fmt.Sprintf("%s BETWEEN %s AND %s",
-			b.QuoteIdent(k.column),
+			col,
 			b.Placeholder(*idx),
 			b.Placeholder(*idx+1))
 		*idx += 2
 		return sql, []any{k.low, k.high}
 
 	case whereKindInSubquery:
+		col := renderColumn(b, k.expr, k.column)
 		subSQL, subArgs := k.sub.buildWithOffset(b, idx)
-		return fmt.Sprintf("%s IN (%s)", b.QuoteIdent(k.column), subSQL), subArgs
+		return fmt.Sprintf("%s IN (%s)", col, subSQL), subArgs
 
 	case whereKindSubquery:
+		col := renderColumn(b, k.expr, k.column)
 		subSQL, subArgs := k.sub.buildWithOffset(b, idx)
-		return fmt.Sprintf("%s %s (%s)", b.QuoteIdent(k.column), k.op, subSQL), subArgs
+		return fmt.Sprintf("%s %s (%s)", col, k.op, subSQL), subArgs
 
 	case whereKindExists:
 		subSQL, subArgs := k.sub.buildWithOffset(b, idx)
@@ -508,6 +669,8 @@ func buildSingleWhere(w whereGroup, b Backend, idx *int) (string, []any) {
 		return fmt.Sprintf("(%s)", subSQL), subArgs
 
 	case whereKindColumnRef:
+		// ColumnRef 始终用 quoteQualifiedColumn，因为两边都是标识符
+		// expr 字段目前不影响此路径
 		return fmt.Sprintf("%s %s %s",
 			quoteQualifiedColumn(b, k.column), k.op, quoteQualifiedColumn(b, k.refColumn)), nil
 
