@@ -1,0 +1,667 @@
+package graft
+
+import (
+	"testing"
+)
+
+func eq(t *testing.T, name, gotSQL string, gotArgs []any, wantSQL string, wantArgs []any) {
+	t.Helper()
+	if gotSQL != wantSQL {
+		t.Errorf("%s SQL:\n  got:  %s\n  want: %s", name, gotSQL, wantSQL)
+	}
+	if len(gotArgs) != len(wantArgs) {
+		t.Errorf("%s args len: got %d, want %d\n  got:  %v\n  want: %v", name, len(gotArgs), len(wantArgs), gotArgs, wantArgs)
+		return
+	}
+	for i := range wantArgs {
+		if gotArgs[i] != wantArgs[i] {
+			t.Errorf("%s args[%d]: got %v, want %v", name, i, gotArgs[i], wantArgs[i])
+		}
+	}
+}
+
+// ─── 1. 基本 SELECT ───
+
+func TestSelect(t *testing.T) {
+	sql, args := Select("id", "name").From("users").Build()
+	eq(t, "basic select", sql, args,
+		"SELECT id, name FROM `users`", nil)
+}
+
+func TestSelectDefaultStar(t *testing.T) {
+	sql, args := Select().From("users").Build()
+	eq(t, "select *", sql, args,
+		"SELECT * FROM `users`", nil)
+}
+
+// ─── 2. WHERE ───
+
+func TestSelectWhere(t *testing.T) {
+	sql, args := Select("id", "name").
+		From("users").
+		AndWhere("status").Eq("active").
+		Build()
+	eq(t, "select where", sql, args,
+		"SELECT id, name FROM `users` WHERE `status` = ?", []any{"active"})
+}
+
+func TestSelectWherePostgres(t *testing.T) {
+	sql, args := Select("id", "name").
+		From("users").
+		AndWhere("status").Eq("active").
+		Build(Postgres)
+	eq(t, "select where postgres", sql, args,
+		`SELECT id, name FROM "users" WHERE "status" = $1`, []any{"active"})
+}
+
+func TestSelectWhereMssql(t *testing.T) {
+	sql, args := Select("id", "name").
+		From("users").
+		AndWhere("status").Eq("active").
+		Build(Mssql)
+	eq(t, "select where mssql", sql, args,
+		"SELECT id, name FROM [users] WHERE [status] = @p1", []any{"active"})
+}
+
+func TestSelectWhereSqlite(t *testing.T) {
+	sql, args := Select("id", "name").
+		From("users").
+		AndWhere("status").Eq("active").
+		Build(Sqlite)
+	eq(t, "select where sqlite", sql, args,
+		`SELECT id, name FROM "users" WHERE "status" = ?`, []any{"active"})
+}
+
+// ─── 3. 多条件 WHERE ───
+
+func TestSelectMultipleWhere(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("status").Eq("active").
+		AndWhere("age").Gt(18).
+		Build()
+	eq(t, "multi where", sql, args,
+		"SELECT * FROM `users` WHERE `status` = ? AND `age` > ?", []any{"active", 18})
+}
+
+func TestSelectOrWhere(t *testing.T) {
+	sql, args := Select("*").
+		From("orders").
+		AndWhere("status").Eq("active").
+		OrWhere("status").Eq("pending").
+		Build()
+	eq(t, "or where", sql, args,
+		"SELECT * FROM `orders` WHERE `status` = ? OR `status` = ?", []any{"active", "pending"})
+}
+
+// ─── 4. 可选条件 ───
+
+func TestEqOptSkipZero(t *testing.T) {
+	// 零值 string 跳过
+	sql, args := Select("*").
+		From("users").
+		AndWhere("dept").EqOpt("").
+		AndWhere("status").Eq("active").
+		Build()
+	eq(t, "eq opt skip zero string", sql, args,
+		"SELECT * FROM `users` WHERE `status` = ?", []any{"active"})
+}
+
+func TestEqOptSkipNil(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("age").GteOpt(nil).
+		AndWhere("status").Eq("active").
+		Build()
+	eq(t, "eq opt skip nil", sql, args,
+		"SELECT * FROM `users` WHERE `status` = ?", []any{"active"})
+}
+
+func TestLikeOptSkipNil(t *testing.T) {
+	var name *string
+	sql, args := Select("*").
+		From("users").
+		AndWhere("name").LikeOpt(name).
+		Build()
+	eq(t, "like opt skip nil", sql, args,
+		"SELECT * FROM `users`", nil)
+}
+
+func TestLikeOptSkipEmpty(t *testing.T) {
+	empty := ""
+	sql, args := Select("*").
+		From("users").
+		AndWhere("name").LikeOpt(&empty).
+		Build()
+	eq(t, "like opt skip empty", sql, args,
+		"SELECT * FROM `users`", nil)
+}
+
+func TestLikeOptWithValue(t *testing.T) {
+	val := "%alice%"
+	sql, args := Select("*").
+		From("users").
+		AndWhere("name").LikeOpt(&val).
+		Build()
+	eq(t, "like opt with value", sql, args,
+		"SELECT * FROM `users` WHERE `name` LIKE ?", []any{"%alice%"})
+}
+
+// ─── 5. NULL 条件 ───
+
+func TestIsNull(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("deleted_at").IsNull().
+		Build()
+	eq(t, "is null", sql, args,
+		"SELECT * FROM `users` WHERE `deleted_at` IS NULL", nil)
+}
+
+func TestIsNotNull(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("deleted_at").IsNotNull().
+		Build()
+	eq(t, "is not null", sql, args,
+		"SELECT * FROM `users` WHERE `deleted_at` IS NOT NULL", nil)
+}
+
+// ─── 6. IN / NOT IN ───
+
+func TestIn(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("status").In("active", "pending").
+		Build()
+	eq(t, "in", sql, args,
+		"SELECT * FROM `users` WHERE `status` IN (?, ?)", []any{"active", "pending"})
+}
+
+func TestNotIn(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("status").NotIn("deleted", "banned").
+		Build()
+	eq(t, "not in", sql, args,
+		"SELECT * FROM `users` WHERE `status` NOT IN (?, ?)", []any{"deleted", "banned"})
+}
+
+func TestInEmptySkip(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("status").In().
+		Build()
+	eq(t, "in empty skip", sql, args,
+		"SELECT * FROM `users`", nil)
+}
+
+// ─── 7. BETWEEN ───
+
+func TestBetween(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		AndWhere("age").Between(18, 65).
+		Build()
+	eq(t, "between", sql, args,
+		"SELECT * FROM `users` WHERE `age` BETWEEN ? AND ?", []any{18, 65})
+}
+
+// ─── 8. GROUP BY / ORDER BY / LIMIT / OFFSET ───
+
+func TestGroupByOrderByLimit(t *testing.T) {
+	sql, args := Select("dept", "COUNT(*) AS cnt").
+		From("users").
+		GroupBy("dept").
+		OrderBy("cnt", SortDesc).
+		Limit(10).
+		Build()
+	eq(t, "group order limit", sql, args,
+		"SELECT dept, COUNT(*) AS cnt FROM `users` GROUP BY dept ORDER BY `cnt` DESC LIMIT 10", nil)
+}
+
+func TestLimitOffset(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		Limit(10).Offset(20).
+		Build()
+	eq(t, "limit offset", sql, args,
+		"SELECT * FROM `users` LIMIT 10 OFFSET 20", nil)
+}
+
+func TestLimitOffsetMssql(t *testing.T) {
+	sql, args := Select("*").
+		From("users").
+		Limit(10).Offset(20).
+		Build(Mssql)
+	eq(t, "limit offset mssql", sql, args,
+		"SELECT * FROM [users] OFFSET 20 ROWS FETCH NEXT 10 ROWS ONLY", nil)
+}
+
+// ─── 9. WHERE 分组 ───
+
+func TestAndGroup(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndGroup(func(g *GroupBuilder) {
+			g.OrWhere("status").Eq("active")
+			g.OrWhere("status").Eq("pending")
+		}).
+		AndWhere("amount").Gt(1000).
+		Build()
+	eq(t, "and group", sql, args,
+		"SELECT * FROM `orders` WHERE (`status` = ? OR `status` = ?) AND `amount` > ?",
+		[]any{"active", "pending", 1000})
+}
+
+func TestNestedGroup(t *testing.T) {
+	sql, args := Select("*").From("users").
+		OrGroup(func(g1 *GroupBuilder) {
+			g1.AndWhere("a").Eq(1)
+			g1.OrGroup(func(g2 *GroupBuilder) {
+				g2.AndWhere("b").Eq(2)
+				g2.AndGroup(func(g3 *GroupBuilder) {
+					g3.OrWhere("c").In(3, 4, 5)
+					g3.OrWhere("d").Eq(6)
+				})
+			})
+		}).
+		Build()
+	eq(t, "nested group", sql, args,
+		"SELECT * FROM `users` WHERE (`a` = ? OR (`b` = ? AND (`c` IN (?, ?, ?) OR `d` = ?)))",
+		[]any{1, 2, 3, 4, 5, 6})
+}
+
+// ─── 10. INSERT ───
+
+func TestInsert(t *testing.T) {
+	sql, args := InsertInto("users").
+		Columns("name", "age", "dept").
+		Values("alice", 30, "eng").
+		Build()
+	eq(t, "insert", sql, args,
+		"INSERT INTO `users` (`name`, `age`, `dept`) VALUES (?, ?, ?)",
+		[]any{"alice", 30, "eng"})
+}
+
+func TestBulkInsert(t *testing.T) {
+	sql, args := InsertInto("users").
+		Columns("name", "age", "dept").
+		Rows(
+			[]any{"alice", 30, "eng"},
+			[]any{"bob", 25, "sales"},
+			[]any{"carol", 28, "eng"},
+		).
+		Build()
+	eq(t, "bulk insert", sql, args,
+		"INSERT INTO `users` (`name`, `age`, `dept`) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)",
+		[]any{"alice", 30, "eng", "bob", 25, "sales", "carol", 28, "eng"})
+}
+
+// ─── 11. UPDATE ───
+
+func TestUpdate(t *testing.T) {
+	sql, args := Update("users").
+		Set("name", "bob").
+		Set("age", 25).
+		AndWhere("id").Eq(42).
+		Build()
+	eq(t, "update", sql, args,
+		"UPDATE `users` SET `name` = ?, `age` = ? WHERE `id` = ?",
+		[]any{"bob", 25, 42})
+}
+
+func TestUpdateSetOpt(t *testing.T) {
+	var name *string
+	age := 25
+	sql, args := Update("users").
+		SetOpt("name", name).  // nil → 跳过
+		SetOpt("age", age).
+		AndWhere("id").Eq(42).
+		Build()
+	eq(t, "update set opt", sql, args,
+		"UPDATE `users` SET `age` = ? WHERE `id` = ?",
+		[]any{25, 42})
+}
+
+// ─── 12. DELETE ───
+
+func TestDelete(t *testing.T) {
+	sql, args := DeleteFrom("users").
+		AndWhere("id").Eq(42).
+		Build()
+	eq(t, "delete", sql, args,
+		"DELETE FROM `users` WHERE `id` = ?", []any{42})
+}
+
+// ─── 13. JOIN ───
+
+func TestJoin(t *testing.T) {
+	sql, args := Select("id", "name", "d.name AS dept_name").
+		From("users").
+		Join("departments", "d").
+		On("users.dept_id", "d.id").
+		Build(Mssql)
+	eq(t, "join", sql, args,
+		"SELECT id, name, d.name AS dept_name FROM [users] INNER JOIN [departments] AS d ON [users.dept_id] = [d.id]", nil)
+}
+
+func TestJoinWithParamCondition(t *testing.T) {
+	sql, args := Select("*").From("users").
+		Join("orders", "o").
+		On("users.id", "o.user_id").
+		AndOn("o.status").Eq("active").
+		AndOn("o.amount").Gte(1000).
+		Build()
+	eq(t, "join with param", sql, args,
+		"SELECT * FROM `users` INNER JOIN `orders` AS o ON `users`.`id` = `o`.`user_id` AND `o`.`status` = ? AND `o`.`amount` >= ?",
+		[]any{"active", 1000})
+}
+
+func TestLeftJoin(t *testing.T) {
+	sql, args := Select("u.id", "o.id AS order_id").
+		From("users", "u").
+		LeftJoin("orders", "o").
+		On("u.id", "o.user_id").
+		Build()
+	eq(t, "left join", sql, args,
+		"SELECT u.id, o.id AS order_id FROM `users` AS u LEFT JOIN `orders` AS o ON `u`.`id` = `o`.`user_id`", nil)
+}
+
+// ─── 14. RETURNING ───
+
+func TestInsertReturningPostgres(t *testing.T) {
+	sql, args := InsertInto("users").
+		Columns("name", "age").
+		Values("alice", 30).
+		Returning("id").
+		Build(Postgres)
+	eq(t, "insert returning postgres", sql, args,
+		`INSERT INTO "users" ("name", "age") VALUES ($1, $2) RETURNING id`,
+		[]any{"alice", 30})
+}
+
+func TestInsertReturningMssql(t *testing.T) {
+	sql, args := InsertInto("users").
+		Columns("name", "age").
+		Values("alice", 30).
+		Returning("id").
+		Build(Mssql)
+	eq(t, "insert returning mssql", sql, args,
+		"INSERT INTO [users] ([name], [age]) VALUES (@p1, @p2) OUTPUT INSERTED.id",
+		[]any{"alice", 30})
+}
+
+func TestDeleteReturningPostgres(t *testing.T) {
+	sql, args := DeleteFrom("users").
+		Returning("id").
+		AndWhere("age").Lt(18).
+		Build(Postgres)
+	eq(t, "delete returning postgres", sql, args,
+		`DELETE FROM "users" WHERE "age" < $1 RETURNING id`,
+		[]any{18})
+}
+
+// ─── 15. ON CONFLICT ───
+
+func TestOnConflictDoNothing(t *testing.T) {
+	sql, args := InsertInto("users").
+		Columns("id", "name", "age").
+		Values(1, "alice", 30).
+		OnConflict([]string{"id"}, ConflictDoNothing).
+		Build(Postgres)
+	eq(t, "on conflict do nothing", sql, args,
+		`INSERT INTO "users" ("id", "name", "age") VALUES ($1, $2, $3) ON CONFLICT (id) DO NOTHING`,
+		[]any{1, "alice", 30})
+}
+
+// ─── 16. When ───
+
+func TestWhenTrue(t *testing.T) {
+	sql, args := Select("*").From("users").
+		When(true, func(q *QueryBuilder) *QueryBuilder {
+			return q.AndWhere("status").Eq("active")
+		}).
+		Build()
+	eq(t, "when true", sql, args,
+		"SELECT * FROM `users` WHERE `status` = ?", []any{"active"})
+}
+
+func TestWhenFalse(t *testing.T) {
+	sql, args := Select("*").From("users").
+		When(false, func(q *QueryBuilder) *QueryBuilder {
+			return q.AndWhere("status").Eq("active")
+		}).
+		Build()
+	eq(t, "when false", sql, args,
+		"SELECT * FROM `users`", nil)
+}
+
+// ─── 17. 原始 SQL ───
+
+func TestRawWhere(t *testing.T) {
+	sql, args := Select("*").From("users").
+		AndWhere("created_at").Raw(">= DATE_SUB(NOW(), INTERVAL ? DAY)", 7).
+		Build()
+	eq(t, "raw where", sql, args,
+		"SELECT * FROM `users` WHERE `created_at` >= DATE_SUB(NOW(), INTERVAL ? DAY)",
+		[]any{7})
+}
+
+// ─── 18. 列引用 ───
+
+func TestEqCol(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndWhere("orders.user_id").EqCol("users.id").
+		Build()
+	eq(t, "eq col", sql, args,
+		"SELECT * FROM `orders` WHERE `orders`.`user_id` = `users`.`id`", nil)
+}
+
+// ─── 19. EXISTS ───
+
+func TestExists(t *testing.T) {
+	sql, args := Select("id", "name").From("users").
+		AndWhere("age").Gt(18).
+		AndExists(
+			Select("1").From("orders").
+				AndWhere("orders.user_id").EqCol("users.id"),
+		).
+		Build(Postgres)
+	eq(t, "exists", sql, args,
+		`SELECT id, name FROM "users" WHERE "age" > $1 AND EXISTS (SELECT 1 FROM "orders" WHERE "orders"."user_id" = "users"."id")`,
+		[]any{18})
+}
+
+// ─── 20. 子查询 IN ───
+
+func TestInSubquery(t *testing.T) {
+	inner := Select("id").From("banned_users").
+		AndWhere("status").Eq("active")
+
+	sql, args := Select("*").From("orders").
+		AndWhere("user_id").InSubquery(inner).
+		Build()
+	eq(t, "in subquery", sql, args,
+		"SELECT * FROM `orders` WHERE `user_id` IN (SELECT `id` FROM `banned_users` WHERE `status` = ?)",
+		[]any{"active"})
+}
+
+// ─── 21. OrderBySafe ───
+
+func TestOrderBySafeValid(t *testing.T) {
+	sql, args := Select("*").From("users").
+		OrderBySafe("name", SortAsc, []string{"id", "name", "created_at"}).
+		Build()
+	eq(t, "order by safe valid", sql, args,
+		"SELECT * FROM `users` ORDER BY `name` ASC", nil)
+}
+
+func TestOrderBySafePanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("OrderBySafe should panic on invalid column")
+		}
+	}()
+	Select("*").From("users").OrderBySafe("password", SortAsc, []string{"id", "name"})
+}
+
+// ─── 22. CTE ───
+
+func TestSimpleCTE(t *testing.T) {
+	sql, args := Select("id", "name").
+		From("users").
+		WithCTE("recent_users", Select("id", "name").From("users").AndWhere("status").Eq("active")).
+		Build()
+	eq(t, "simple cte", sql, args,
+		"SELECT id, name FROM `users`")
+}
+
+// ─── 23. HAVING ───
+
+func TestHaving(t *testing.T) {
+	sql, args := Select("dept", "COUNT(*) AS cnt").
+		From("users").
+		GroupBy("dept").
+		Having(func(g *GroupBuilder) {
+			g.AndWhere("cnt").Gt(5)
+		}).
+		Build()
+	eq(t, "having", sql, args,
+		"SELECT dept, COUNT(*) AS cnt FROM `users` GROUP BY dept HAVING `cnt` > ?",
+		[]any{5})
+}
+
+// ─── 24. 安全校验 ───
+
+func TestUpdateNoSetPanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("UPDATE without SET should panic")
+		}
+	}()
+	Update("users").AndWhere("id").Eq(1).Build()
+}
+
+func TestUpdateNoWherePanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("UPDATE without WHERE should panic")
+		}
+	}()
+	Update("users").Set("name", "bob").Build()
+}
+
+func TestUpdateNoWhereAllowed(t *testing.T) {
+	sql, args := Update("users").
+		Set("name", "bob").
+		AllowUnsafeUpdate().
+		Build()
+	eq(t, "update no where allowed", sql, args,
+		"UPDATE `users` SET `name` = ?", []any{"bob"})
+}
+
+func TestDeleteNoWherePanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("DELETE without WHERE should panic")
+		}
+	}()
+	DeleteFrom("users").Build()
+}
+
+func TestDeleteNoWhereAllowed(t *testing.T) {
+	sql, args := DeleteFrom("users").
+		AllowUnsafeDelete().
+		Build()
+	eq(t, "delete no where allowed", sql, args,
+		"DELETE FROM `users`", nil)
+}
+
+// ─── 25. 综合示例：动态检索 ───
+
+func TestSearchUsersExample(t *testing.T) {
+	name := "%alice%"
+	params := struct {
+		Name   *string
+		Dept   string
+		MinAge int
+		Tags   []string
+		Page   int
+		Size   int
+	}{
+		Name:   &name,
+		Dept:   "",
+		MinAge: 0,
+		Tags:   []string{"dev", "ops"},
+		Page:   0,
+		Size:   20,
+	}
+
+	sql, args := Select("id", "name", "age", "dept").
+		From("users").
+		AndWhere("name").LikeOpt(params.Name).
+		AndWhere("dept").EqOpt(params.Dept).
+		AndWhere("age").GteOpt(params.MinAge).
+		When(len(params.Tags) > 0, func(q *QueryBuilder) *QueryBuilder {
+			anyVals := make([]any, len(params.Tags))
+			for i, v := range params.Tags {
+				anyVals[i] = v
+			}
+			return q.AndWhere("tag").In(anyVals...)
+		}).
+		OrderBy("id", SortAsc).
+		Limit(params.Size).
+		Offset(params.Page * params.Size).
+		Build(Postgres)
+
+	eq(t, "search users example", sql, args,
+		`SELECT id, name, age, dept FROM "users" WHERE "name" LIKE $1 AND "tag" IN ($2, $3) ORDER BY "id" ASC LIMIT 20 OFFSET 0`,
+		[]any{"%alice%", "dev", "ops"})
+}
+
+// ─── 26. 复杂分组查询 ───
+
+func TestComplexGroupQuery(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndGroup(func(g *GroupBuilder) {
+			g.OrWhere("status").Eq("active")
+			g.OrWhere("status").Eq("pending")
+		}).
+		AndGroup(func(g *GroupBuilder) {
+			g.OrWhere("dept").Eq("eng")
+			g.OrWhere("role").In("dev", "qa", "ops")
+		}).
+		AndWhere("amount").Gt(1000).
+		Build(Mssql)
+	eq(t, "complex group query", sql, args,
+		"SELECT * FROM [orders] WHERE ([status] = @p1 OR [status] = @p2) AND ([dept] = @p3 OR [role] IN (@p4, @p5, @p6)) AND [amount] > @p7",
+		[]any{"active", "pending", "eng", "dev", "qa", "ops", 1000})
+}
+
+// ─── 27. 子查询 EQ ───
+
+func TestEqSubquery(t *testing.T) {
+	sub := Select("MAX(amount)").From("orders").AndWhere("user_id").EqCol("users.id")
+	sql, args := Select("id", "name").
+		From("users").
+		AndWhere("balance").EqSubquery(sub).
+		Build()
+	eq(t, "eq subquery", sql, args,
+		"SELECT id, name FROM `users` WHERE `balance` = (SELECT MAX(amount) FROM `orders` WHERE `user_id` = `users`.`id`)",
+		nil)
+}
+
+// ─── 28. 参数连续性：多条件子查询 ───
+
+func TestParameterContinuity(t *testing.T) {
+	sql, args := Select("*").From("orders").
+		AndWhere("status").Eq("active").
+		AndWhere("user_id").InSubquery(
+			Select("id").From("users").AndWhere("age").Gt(18),
+		).
+		AndWhere("amount").Gt(100).
+		Build(Postgres)
+	eq(t, "parameter continuity", sql, args,
+		`SELECT * FROM "orders" WHERE "status" = $1 AND "user_id" IN (SELECT "id" FROM "users" WHERE "age" > $2) AND "amount" > $3`,
+		[]any{"active", 18, 100})
+}

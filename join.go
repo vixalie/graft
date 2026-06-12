@@ -1,0 +1,284 @@
+package graft
+
+import (
+	"fmt"
+	"strings"
+)
+
+// ─── joinClause ───
+
+type joinClause struct {
+	joinType   joinType
+	table      string
+	alias      string
+	subquery   *QueryBuilder // 子查询 JOIN
+	cteName    string        // CTE JOIN
+	conditions []onCondition
+}
+
+// onCondition 表示 ON 条件。
+type onCondition struct {
+	kind   onConditionKind
+	logic  LogicOp
+	left   string           // 左列名（onCondEq 用）
+	right  string           // 右列名（onCondEq 用）
+	col    string           // 列名（onCondValue/onCondRaw 用）
+	val    any              // 参数值（onCondValue 用）
+	sub    []onCondition    // 子分组（onCondGroup 用）
+	rawSQL string           // 原始 SQL（onCondRaw 用）
+	rawVal []any            // 原始参数（onCondRaw 用）
+}
+
+// ─── JoinOnBuilder ───
+
+// JoinOnBuilder 是 Join/LeftJoin/RightJoin/FullJoin 的中间态。
+// 通过 On() 完成第一个条件后返回 *QueryBuilder。
+type JoinOnBuilder struct {
+	builder *QueryBuilder
+	joinIdx int
+}
+
+// On 添加 ON 列-列相等条件，返回主 Builder。
+func (j *JoinOnBuilder) On(left, right string) *QueryBuilder {
+	j.builder.joins[j.joinIdx].conditions = append(
+		j.builder.joins[j.joinIdx].conditions,
+		onCondition{kind: onCondEq, left: left, right: right},
+	)
+	return j.builder
+}
+
+// AndOn 返回 OnCondBuilder 用于添加 AND 参数化条件。
+func (j *JoinOnBuilder) AndOn(column string) *OnCondBuilder {
+	return &OnCondBuilder{
+		builder: j.builder,
+		joinIdx: j.joinIdx,
+		column:  column,
+		logic:   LogicAnd,
+	}
+}
+
+// OrOn 返回 OnCondBuilder 用于添加 OR 参数化条件。
+func (j *JoinOnBuilder) OrOn(column string) *OnCondBuilder {
+	return &OnCondBuilder{
+		builder: j.builder,
+		joinIdx: j.joinIdx,
+		column:  column,
+		logic:   LogicOr,
+	}
+}
+
+// AndGroup 添加 AND 分组条件。
+func (j *JoinOnBuilder) AndGroup(fn func(*OnGroupBuilder)) *QueryBuilder {
+	sub := &OnGroupBuilder{}
+	fn(sub)
+	j.builder.joins[j.joinIdx].conditions = append(
+		j.builder.joins[j.joinIdx].conditions,
+		onCondition{kind: onCondGroup, logic: LogicAnd, sub: sub.conditions},
+	)
+	return j.builder
+}
+
+// OrGroup 添加 OR 分组条件。
+func (j *JoinOnBuilder) OrGroup(fn func(*OnGroupBuilder)) *QueryBuilder {
+	sub := &OnGroupBuilder{}
+	fn(sub)
+	j.builder.joins[j.joinIdx].conditions = append(
+		j.builder.joins[j.joinIdx].conditions,
+		onCondition{kind: onCondGroup, logic: LogicOr, sub: sub.conditions},
+	)
+	return j.builder
+}
+
+// ─── OnCondBuilder ───
+
+// OnCondBuilder 是 AndOn("col") 的中间态，用于参数化值条件。
+type OnCondBuilder struct {
+	builder *QueryBuilder
+	joinIdx int
+	column  string
+	logic   LogicOp
+}
+
+func (o *OnCondBuilder) Eq(val any) *QueryBuilder {
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+	)
+	return o.builder
+}
+
+func (o *OnCondBuilder) Neq(val any) *QueryBuilder {
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+	)
+	return o.builder
+}
+
+func (o *OnCondBuilder) Gt(val any) *QueryBuilder {
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+	)
+	return o.builder
+}
+
+func (o *OnCondBuilder) Gte(val any) *QueryBuilder {
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+	)
+	return o.builder
+}
+
+func (o *OnCondBuilder) Lt(val any) *QueryBuilder {
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+	)
+	return o.builder
+}
+
+func (o *OnCondBuilder) Lte(val any) *QueryBuilder {
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+	)
+	return o.builder
+}
+
+// ─── OnGroupBuilder ───
+
+// OnGroupBuilder 用于 ON 条件子分组。
+type OnGroupBuilder struct {
+	conditions []onCondition
+}
+
+func (og *OnGroupBuilder) AndOn(column string) *OnGroupCondBuilder {
+	return &OnGroupCondBuilder{
+		group:  og,
+		column: column,
+		logic:  LogicAnd,
+	}
+}
+
+func (og *OnGroupBuilder) OrOn(column string) *OnGroupCondBuilder {
+	return &OnGroupCondBuilder{
+		group:  og,
+		column: column,
+		logic:  LogicOr,
+	}
+}
+
+// OnGroupCondBuilder 是 AndOn/OrOn 在 OnGroupBuilder 中的中间态。
+type OnGroupCondBuilder struct {
+	group  *OnGroupBuilder
+	column string
+	logic  LogicOp
+}
+
+func (o *OnGroupCondBuilder) Eq(val any) *OnGroupBuilder {
+	o.group.conditions = append(o.group.conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val})
+	return o.group
+}
+
+func (o *OnGroupCondBuilder) Neq(val any) *OnGroupBuilder {
+	o.group.conditions = append(o.group.conditions,
+		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val})
+	return o.group
+}
+
+func (o *OnGroupCondBuilder) In(vals ...any) *OnGroupBuilder {
+	// 简化处理：In 在 ON 条件中展开为多个 OR 条件
+	// 实际用 raw 模拟，或就当做 onCondValue 存为一个 IN 表达式
+	// 这里简化处理，用 Raw 逃生
+	return o.Raw(fmt.Sprintf("%s IN (%s)", o.column, placeholders(len(vals))), vals...)
+}
+
+func (o *OnGroupCondBuilder) Raw(sql string, args ...any) *OnGroupBuilder {
+	o.group.conditions = append(o.group.conditions,
+		onCondition{kind: onCondRaw, logic: o.logic, col: o.column, rawSQL: sql, rawVal: args})
+	return o.group
+}
+
+// placeholders 生成占位符 "?, ?, ?"
+func placeholders(n int) string {
+	if n == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString("?")
+	}
+	return sb.String()
+}
+
+// ─── JOIN 构建 ───
+
+func buildJoin(b Backend, j joinClause, idx *int) string {
+	var sb strings.Builder
+
+	// JOIN 类型关键字
+	sb.WriteString(" ")
+	sb.WriteString(j.joinType.String())
+	sb.WriteString(" JOIN ")
+
+	if j.subquery != nil {
+		// 子查询 JOIN
+		subSQL, subArgs := j.subquery.buildWithOffset(b, idx)
+		sb.WriteString("(")
+		sb.WriteString(subSQL)
+		sb.WriteString(")")
+		// 子查询参数已经通过 buildWithOffset 累加到 idx
+		_ = subArgs // 参数已在子查询构建时收集
+	} else if j.cteName != "" {
+		sb.WriteString(j.cteName)
+	} else {
+		sb.WriteString(b.QuoteIdent(j.table))
+	}
+
+	if j.alias != "" {
+		sb.WriteString(" AS ")
+		sb.WriteString(j.alias)
+	}
+
+	// ON 条件
+	if len(j.conditions) > 0 {
+		sb.WriteString(" ON ")
+		for i, c := range j.conditions {
+			if i > 0 {
+				sb.WriteString(c.logic.String())
+			}
+			switch c.kind {
+			case onCondEq:
+				fmt.Fprintf(&sb, "%s = %s", b.QuoteIdent(c.left), b.QuoteIdent(c.right))
+			case onCondValue:
+				*idx++
+				fmt.Fprintf(&sb, "%s %s %s", b.QuoteIdent(c.col), OpEq, b.Placeholder(*idx))
+			case onCondGroup:
+				sb.WriteString("(")
+				for gi, gc := range c.sub {
+					if gi > 0 {
+						sb.WriteString(gc.logic.String())
+					}
+					switch gc.kind {
+					case onCondValue:
+						*idx++
+						fmt.Fprintf(&sb, "%s %s %s", b.QuoteIdent(gc.col), OpEq, b.Placeholder(*idx))
+					case onCondRaw:
+						sb.WriteString(gc.rawSQL)
+					}
+				}
+				sb.WriteString(")")
+			case onCondRaw:
+				sb.WriteString(c.rawSQL)
+			}
+		}
+	}
+
+	return sb.String()
+}
