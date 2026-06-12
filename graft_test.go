@@ -827,3 +827,25 @@ func TestMultipleHavingAppends(t *testing.T) {
 		"SELECT dept, COUNT(*) AS cnt FROM `users` GROUP BY dept HAVING `cnt` > ? AND `dept` = ?",
 		[]any{5, "eng"})
 }
+
+// ─── 37. OnCondBuilder.In/NotIn ───
+
+func TestOnCondBuilderIn(t *testing.T) {
+	sql, args := Select("*").From("a").
+		Join("b", "b").On("a.id", "b.a_id").
+		AndOn("b.status").In("active", "pending").
+		Build(Postgres)
+	eq(t, "on cond builder in", sql, args,
+		`SELECT * FROM "a" INNER JOIN "b" AS b ON "a"."id" = "b"."a_id" AND "b"."status" IN ($1, $2)`,
+		[]any{"active", "pending"})
+}
+
+func TestOnCondBuilderNotIn(t *testing.T) {
+	sql, args := Select("*").From("a").
+		Join("b", "b").On("a.id", "b.a_id").
+		AndOn("b.status").NotIn("deleted", "banned").
+		Build(Mssql)
+	eq(t, "on cond builder not in", sql, args,
+		"SELECT * FROM [a] INNER JOIN [b] AS b ON [a].[id] = [b].[a_id] AND [b].[status] NOT IN (@p1, @p2)",
+		[]any{"deleted", "banned"})
+}

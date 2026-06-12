@@ -203,6 +203,28 @@ func (o *OnCondBuilder) Lte(val any) *QueryBuilder {
 	return o.builder
 }
 
+func (o *OnCondBuilder) In(vals ...any) *QueryBuilder {
+	if len(vals) == 0 {
+		return o.builder
+	}
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondIn, logic: o.logic, col: o.column, inVals: vals},
+	)
+	return o.builder
+}
+
+func (o *OnCondBuilder) NotIn(vals ...any) *QueryBuilder {
+	if len(vals) == 0 {
+		return o.builder
+	}
+	o.builder.joins[o.joinIdx].conditions = append(
+		o.builder.joins[o.joinIdx].conditions,
+		onCondition{kind: onCondIn, logic: o.logic, col: o.column, inVals: vals, inNeg: true},
+	)
+	return o.builder
+}
+
 // ─── OnGroupBuilder ───
 
 // OnGroupBuilder 用于 ON 条件子分组。
