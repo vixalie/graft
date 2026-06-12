@@ -20,6 +20,7 @@
 - [x] 可选条件自动跳过：`EqOpt`, `LikeOpt`, `SetOpt`, `GteOpt` ...
 - [x] WHERE 分组嵌套：`AndGroup` / `OrGroup` 无限嵌套
 - [x] JOIN 支持：`INNER`, `LEFT`, `RIGHT`, `FULL OUTER`, `CROSS`，含参数化 ON 条件
+- [x] CROSS JOIN 别名：`CrossJoinAs(table, alias)` 提供别名能力
 - [x] 子查询：FROM 子查询、WHERE 子查询、JOIN 子查询
 - [x] CTE：简单 CTE 与递归 CTE（`WITH RECURSIVE`）
 - [x] RETURNING / OUTPUT：Postgres / SQLite / MSSQL
@@ -31,6 +32,7 @@
 - [x] 原始 SQL 逃生舱：`Raw(sql, args...)`
 - [x] 安全防护：UPDATE/DELETE 无 WHERE 默认 panic，可显式放行
 - [x] 白名单 ORDER BY：`OrderBySafe` 防止 SQL 注入
+- [x] ORDER BY 列引用：智能处理点分列名（`u.id`）与表达式
 - [x] 零外部依赖
 
 ## 安装
@@ -146,7 +148,18 @@ sql, args := graft.Select("*").From("users").
     AndOn("o.status").Eq("active").
     Build()
 
-// INNER JOIN `orders` AS o ON `users`.`id` = `o`.`user_id` AND `o`.`status` = ?
+// INNER JOIN `orders` AS `o` ON `users`.`id` = `o`.`user_id` AND `o`.`status` = ?
+```
+
+`CROSS JOIN` 支持带别名版本 `CrossJoinAs`：
+
+```go
+sql, args := graft.Select("a.id", "b.name").
+    From("users", "a").
+    CrossJoinAs("departments", "b").
+    Build()
+
+// SELECT a.id, b.name FROM `users` AS `a` CROSS JOIN `departments` AS `b`
 ```
 
 ### CTE 与递归 CTE
@@ -220,6 +233,12 @@ sql, args := graft.Select("*").From("users").
     OrderBySafe(params.SortBy, graft.SortAsc, []string{"id", "name", "created_at"}).
     Build()
 // 传入不在白名单的列名 → panic
+
+// 点分列名同样支持（白名单与 ORDER BY 列表用相同字符串）
+sql, args := graft.Select("*").From("users", "u").
+    OrderBySafe("u.id", graft.SortAsc, []string{"u.id", "u.name"}).
+    Build()
+// SQL:  SELECT * FROM `users` AS `u` ORDER BY `u`.`id` ASC
 ```
 
 ### 函数表达式与聚合
@@ -287,6 +306,15 @@ graft.Select("dept", "COUNT(*) AS cnt").From("users").
 | `"d.name AS dept"` | `` `d`.`name` AS `dept` `` |
 | `"COUNT(*) AS cnt"` | `COUNT(*) AS \`cnt\`` |
 | `"MAX(amount)"` | `MAX(amount)`（表达式原样） |
+
+`OrderBy` / `OrderBySafe` 的列参数使用相同的智能规则（点分列名分段引用、表达式原样）：
+
+```go
+graft.Select("*").From("users", "u").
+    OrderBy("u.id", graft.SortAsc).
+    Build()
+// SQL:  SELECT * FROM `users` AS `u` ORDER BY `u`.`id` ASC
+```
 
 ### 原始 SQL
 
