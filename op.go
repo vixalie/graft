@@ -103,15 +103,24 @@ type setClause struct {
 	sub        *QueryBuilder
 }
 
-// SetClause 导出的 SET 子句（用于 OnConflict）。
+// SetClause 描述 ON CONFLICT DO UPDATE 中的一列赋值。
+//
+// 注意：当前所有 Backend 实现（Postgres / MySQL / SQLite / MSSQL / MariaDB）
+// 均使用 EXCLUDED.column / VALUES(column) 语法引用冲突行值，Value 字段被忽略。
+// 如需赋值字面值，请使用 Raw 路径或等待后续版本实现。
 type SetClause struct {
 	Column string
-	Value  any
+
+	// Deprecated: 当前所有 Backend 均忽略此字段。
+	// 语义在当前版本未定义，将在未来版本中实现或移除。
+	Value any
 }
 
 // DoUpdate 描述 ON CONFLICT DO UPDATE 的配置。
 type DoUpdate struct {
-	Set      []SetClause
+	Set []SetClause
+
+	// Deprecated: 当前所有 Backend 均忽略此字段。
 	Excluded []string
 }
 
