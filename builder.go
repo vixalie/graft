@@ -691,7 +691,14 @@ func (qb *QueryBuilder) buildCTEs(b Backend, idx *int) (string, []any) {
 	var args []any
 
 	sb.WriteString("WITH ")
-	if qb.ctes[0].isRec {
+	needRecursive := false
+	for _, cte := range qb.ctes {
+		if cte.isRec {
+			needRecursive = true
+			break
+		}
+	}
+	if needRecursive {
 		sb.WriteString("RECURSIVE ")
 	}
 

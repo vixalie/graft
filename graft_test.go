@@ -689,3 +689,17 @@ func TestSelectSubqueryOnly(t *testing.T) {
 		"SELECT name, (SELECT COUNT(*) FROM [orders] WHERE [user_id] = [u].[id]) AS [order_count] FROM [users] AS u",
 		nil)
 }
+
+// ─── 30. 混合 CTE 中 RECURSIVE 关键字位置 ───
+
+func TestMixedCTERequiresRecursive(t *testing.T) {
+	sql, _ := Select("*").From("main").
+		WithCTE("non_rec", Select("1").From("x")).
+		WithRecursive("rec", nil, Select("1").From("x"), Select("1").From("rec"), UnionAll).
+		Build()
+	// RECURSIVE 关键字必须紧跟 WITH 之后（SQL 标准 / Snowflake / PostgreSQL / SQLite），
+	// 不能放在中间 CTE 前。任一 CTE 递归时整体加 RECURSIVE。
+	eq(t, "mixed cte recursive", sql, nil,
+		"WITH RECURSIVE non_rec AS (SELECT 1 FROM `x`), rec AS (SELECT 1 FROM `x` UNION ALL SELECT 1 FROM `rec`) SELECT * FROM `main`",
+		nil)
+}
