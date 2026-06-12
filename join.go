@@ -25,6 +25,8 @@ type onCondition struct {
 	right  string            // 右列名（onCondEq 用）
 	col    string            // 列名（onCondValue/onCondRaw 用）
 	val    any               // 参数值（onCondValue 用）
+	inVals []any             // IN 值列表（onCondIn 用）
+	inNeg  bool              // NOT IN（onCondIn 用）
 	sub    []onCondition     // 子分组（onCondGroup 用）
 	rawSQL string            // 原始 SQL（onCondRaw 用）
 	rawVal []any             // 原始参数（onCondRaw 用）
@@ -115,6 +117,32 @@ func (qb *QueryBuilder) OrOn(column string) *OnCondBuilder {
 		column:  column,
 		logic:   LogicOr,
 	}
+}
+
+// AndOnGroup 添加 AND ON 分组条件，自动定位到最后一个 JOIN。
+func (qb *QueryBuilder) AndOnGroup(fn func(*OnGroupBuilder)) *QueryBuilder {
+	if len(qb.joins) == 0 {
+		panic("graft: AndOnGroup called without a preceding Join")
+	}
+	last := len(qb.joins) - 1
+	sub := &OnGroupBuilder{}
+	fn(sub)
+	qb.joins[last].conditions = append(qb.joins[last].conditions,
+		onCondition{kind: onCondGroup, logic: LogicAnd, sub: sub.conditions})
+	return qb
+}
+
+// OrOnGroup 添加 OR ON 分组条件，自动定位到最后一个 JOIN。
+func (qb *QueryBuilder) OrOnGroup(fn func(*OnGroupBuilder)) *QueryBuilder {
+	if len(qb.joins) == 0 {
+		panic("graft: OrOnGroup called without a preceding Join")
+	}
+	last := len(qb.joins) - 1
+	sub := &OnGroupBuilder{}
+	fn(sub)
+	qb.joins[last].conditions = append(qb.joins[last].conditions,
+		onCondition{kind: onCondGroup, logic: LogicOr, sub: sub.conditions})
+	return qb
 }
 
 // ─── OnCondBuilder ───
@@ -218,31 +246,18 @@ func (o *OnGroupCondBuilder) Neq(val any) *OnGroupBuilder {
 }
 
 func (o *OnGroupCondBuilder) In(vals ...any) *OnGroupBuilder {
-	// 简化处理：In 在 ON 条件中展开为多个 OR 条件
-	// 实际用 raw 模拟，或就当做 onCondValue 存为一个 IN 表达式
-	// 这里简化处理，用 Raw 逃生
-	return o.Raw(fmt.Sprintf("%s IN (%s)", o.column, placeholders(len(vals))), vals...)
+	if len(vals) == 0 {
+		return o.group
+	}
+	o.group.conditions = append(o.group.conditions,
+		onCondition{kind: onCondIn, logic: o.logic, col: o.column, inVals: vals})
+	return o.group
 }
 
 func (o *OnGroupCondBuilder) Raw(sql string, args ...any) *OnGroupBuilder {
 	o.group.conditions = append(o.group.conditions,
 		onCondition{kind: onCondRaw, logic: o.logic, col: o.column, rawSQL: sql, rawVal: args})
 	return o.group
-}
-
-// placeholders 生成占位符 "?, ?, ?"
-func placeholders(n int) string {
-	if n == 0 {
-		return ""
-	}
-	var sb strings.Builder
-	for i := 0; i < n; i++ {
-		if i > 0 {
-			sb.WriteString(", ")
-		}
-		sb.WriteString("?")
-	}
-	return sb.String()
 }
 
 // ─── JOIN 构建 ───
@@ -290,6 +305,21 @@ func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
 				*idx++
 				fmt.Fprintf(&sb, "%s %s %s", quoteQualifiedColumn(b, c.col), c.op, b.Placeholder(*idx))
 				*args = append(*args, c.val)
+			case onCondIn:
+				sb.WriteString(quoteQualifiedColumn(b, c.col))
+				if c.inNeg {
+					sb.WriteString(" NOT")
+				}
+				sb.WriteString(" IN (")
+				for k := range c.inVals {
+					if k > 0 {
+						sb.WriteString(", ")
+					}
+					sb.WriteString(b.Placeholder(*idx + k))
+				}
+				sb.WriteString(")")
+				*idx += len(c.inVals)
+				*args = append(*args, c.inVals...)
 			case onCondGroup:
 				sb.WriteString("(")
 				for gi, gc := range c.sub {
@@ -301,6 +331,21 @@ func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
 						*idx++
 						fmt.Fprintf(&sb, "%s %s %s", quoteQualifiedColumn(b, gc.col), gc.op, b.Placeholder(*idx))
 						*args = append(*args, gc.val)
+					case onCondIn:
+						sb.WriteString(quoteQualifiedColumn(b, gc.col))
+						if gc.inNeg {
+							sb.WriteString(" NOT")
+						}
+						sb.WriteString(" IN (")
+						for k := range gc.inVals {
+							if k > 0 {
+								sb.WriteString(", ")
+							}
+							sb.WriteString(b.Placeholder(*idx + k))
+						}
+						sb.WriteString(")")
+						*idx += len(gc.inVals)
+						*args = append(*args, gc.inVals...)
 					case onCondRaw:
 						*idx += len(gc.rawVal)
 						sb.WriteString(gc.rawSQL)

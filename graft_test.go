@@ -777,3 +777,29 @@ func TestMysqlOnConflictDoNothingPanic(t *testing.T) {
 		OnConflict([]string{"id"}, ConflictDoNothing).
 		Build(Mysql)
 }
+
+// ─── 34. OnGroupCondBuilder.In 感知 Backend ───
+
+func TestOnGroupInPostgres(t *testing.T) {
+	sql, args := Select("*").From("a").
+		Join("b", "b").On("a.id", "b.a_id").
+		AndOnGroup(func(og *OnGroupBuilder) {
+			og.OrOn("b.status").In("active", "pending")
+		}).
+		Build(Postgres)
+	eq(t, "on group in postgres", sql, args,
+		`SELECT * FROM "a" INNER JOIN "b" AS b ON "a"."id" = "b"."a_id" AND ("b"."status" IN ($1, $2))`,
+		[]any{"active", "pending"})
+}
+
+func TestOnGroupInMssql(t *testing.T) {
+	sql, args := Select("*").From("a").
+		Join("b", "b").On("a.id", "b.a_id").
+		AndOnGroup(func(og *OnGroupBuilder) {
+			og.OrOn("b.status").In("active", "pending")
+		}).
+		Build(Mssql)
+	eq(t, "on group in mssql", sql, args,
+		"SELECT * FROM [a] INNER JOIN [b] AS b ON [a].[id] = [b].[a_id] AND ([b].[status] IN (@p1, @p2))",
+		[]any{"active", "pending"})
+}

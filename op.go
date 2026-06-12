@@ -84,6 +84,7 @@ const (
 	onCondValue
 	onCondGroup
 	onCondRaw
+	onCondIn
 )
 
 // ConflictAction 表示 ON CONFLICT 的动作。
