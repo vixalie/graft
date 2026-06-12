@@ -80,7 +80,7 @@ package sqlbuilder  →  package graft
 - 所有 `import "github.com/xxx/sqlbuilder"` → `graft`（或保持 `github.com/xxx/graft`）
 - 所有 `panic("sqlbuilder: ...")` → `graft:`
 
-#### 2.3 `docs/unfinished-items.md`（4 处）
+#### 2.3 `docs/unfinished-items.md`（4 处，已归档到 [`docs/6-测试覆盖与遗留改进方案.md`](./6-测试覆盖与遗留改进方案.md)）
 - `sqlbuilder_test.go` → `graft_test.go` 的引用
 
 ---

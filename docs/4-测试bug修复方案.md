@@ -2,7 +2,7 @@
 
 > 范围：修复 `graft` 项目 5 个测试 bug，使 28 个测试用例全部通过
 > 文档日期：2026-06-12
-> 关联文档：`docs/SQLQueryBuilder-Go-Design-Memo.md`、`docs/unfinished-items.md`
+> 关联文档：`docs/SQLQueryBuilder-Go-Design-Memo.md`、[`docs/6-测试覆盖与遗留改进方案.md`](./6-测试覆盖与遗留改进方案.md)（原 `unfinished-items.md` 已归档）
 
 ---
 
@@ -35,7 +35,7 @@
 | `TestInSubquery` | `buildSelectBody`（`builder.go:465-477`）写 `SELECT` 列时直接 `sb.WriteString(col)`，未对列名调用 `b.QuoteIdent` | 子查询 SELECT 列未加引号 |
 | `TestRawWhere` | `addWhereRaw`（`where.go:797-801`）的 `whereKindRaw` 存储未保留 column，导致输出 `WHERE >= ...` 而非 `WHERE \`col\` >= ...` | `Raw` 路径丢 column |
 
-> 上述两个 bug 与 `unfinished-items.md` §四（已知但低优先级）相关，可在独立工单中处理。本次方案**仅修复以下 5 个 bug**。
+> 上述两个 bug 与原 `unfinished-items.md` §四（已知但低优先级）相关，已在 [`docs/6-测试覆盖与遗留改进方案.md`](./6-测试覆盖与遗留改进方案.md) 6a 子文档 §五的 L1-L3 中决策为 YAGNI 跳过。本次方案**仅修复以下 5 个 bug**。
 
 ---
 
@@ -132,7 +132,7 @@
 
 4. **`onCondGroup` 内嵌的 `onCondValue`**（`join.go:296-298`）：同理追加 `*args = append(*args, gc.val)`。
 
-5. **`onCondRaw` 分支**（`join.go:304-305`）：补全 `*args = append(*args, c.rawVal...)` 与 `*idx += len(c.rawVal)`（`unfinished-items.md` §2.3 隐含提示）。
+5. **`onCondRaw` 分支**（`join.go:304-305`）：补全 `*args = append(*args, c.rawVal...)` 与 `*idx += len(c.rawVal)`（原 `unfinished-items.md` §2.3 隐含提示）。
 
 6. **改调用方**（`builder.go:498`）：
    ```go
@@ -343,7 +343,7 @@ want: SELECT id, name FROM `users`
 - **位置**：`graft_test.go:510-517`
 - 测试创建了 CTE（`WithCTE("recent_users", ...)`），却期望输出**不包含** CTE。
 - 实际 `buildCTEs`（`builder.go:676-728`）正常工作，会在 `build()` 主入口（`builder.go:415-420`）判断 `len(qb.ctes) > 0` 后正确写入 `WITH ... AS (...)` 前缀。
-- 文档 `unfinished-items.md` §1.2 误标为"缺 `nil` 参数"（实为第 7 个 `nil` 已在 `eq` 调用中正确传入），真实问题是**测试期望写反**。
+- 文档 原 `unfinished-items.md` §1.2 误标为"缺 `nil` 参数"（实为第 7 个 `nil` 已在 `eq` 调用中正确传入），真实问题是**测试期望写反**。
 
 **修复方案**：
 
