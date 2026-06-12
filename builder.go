@@ -208,12 +208,18 @@ func (qb *QueryBuilder) CrossJoin(table string) *QueryBuilder {
 
 // JoinSubquery 子查询 JOIN。
 func (qb *QueryBuilder) JoinSubquery(sub *QueryBuilder, alias string) *JoinOnBuilder {
+	if alias == "" {
+		panic("graft: JoinSubquery requires a non-empty alias")
+	}
 	qb.joins = append(qb.joins, joinClause{joinType: joinInner, subquery: sub, alias: alias})
 	return &JoinOnBuilder{builder: qb, joinIdx: len(qb.joins) - 1}
 }
 
 // JoinCTE 使用 CTE 进行 JOIN。
 func (qb *QueryBuilder) JoinCTE(cteName, alias string) *JoinOnBuilder {
+	if alias == "" {
+		panic("graft: JoinCTE requires a non-empty alias")
+	}
 	qb.joins = append(qb.joins, joinClause{joinType: joinInner, cteName: cteName, alias: alias})
 	return &JoinOnBuilder{builder: qb, joinIdx: len(qb.joins) - 1}
 }

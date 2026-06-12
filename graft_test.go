@@ -703,3 +703,25 @@ func TestMixedCTERequiresRecursive(t *testing.T) {
 		"WITH RECURSIVE non_rec AS (SELECT 1 FROM `x`), rec AS (SELECT 1 FROM `x` UNION ALL SELECT 1 FROM `rec`) SELECT * FROM `main`",
 		nil)
 }
+
+// ─── 31. JoinSubquery/JoinCTE 强制别名校验 ───
+
+func TestJoinSubqueryRequiresAlias(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("JoinSubquery with empty alias should panic")
+		}
+	}()
+	Select("*").From("a").JoinSubquery(Select("*").From("b"), "")
+}
+
+func TestJoinCTERequiresAlias(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("JoinCTE with empty alias should panic")
+		}
+	}()
+	Select("*").From("a").
+		WithCTE("cte", Select("*").From("b")).
+		JoinCTE("cte", "")
+}
