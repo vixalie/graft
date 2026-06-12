@@ -264,6 +264,12 @@ func (qb *QueryBuilder) CrossJoin(table string) *QueryBuilder {
 	return qb
 }
 
+// CrossJoinAs 带别名的 CROSS JOIN。
+func (qb *QueryBuilder) CrossJoinAs(table, alias string) *QueryBuilder {
+	qb.joins = append(qb.joins, joinClause{joinType: joinCross, table: table, alias: alias})
+	return qb
+}
+
 // JoinSubquery 子查询 JOIN。
 func (qb *QueryBuilder) JoinSubquery(sub *QueryBuilder, alias string) *JoinOnBuilder {
 	if alias == "" {
@@ -599,14 +605,14 @@ func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int
 		subSQL, subArgs := qb.fromSub.buildWithOffset(b, idx)
 		sb.WriteString(subSQL)
 		sb.WriteString(") AS ")
-		sb.WriteString(qb.fromAlias)
+		sb.WriteString(b.QuoteIdent(qb.fromAlias))
 		*args = append(*args, subArgs...)
 	} else if qb.from != "" {
 		sb.WriteString(" FROM ")
 		sb.WriteString(b.QuoteIdent(qb.from))
 		if qb.fromAlias != "" {
 			sb.WriteString(" AS ")
-			sb.WriteString(qb.fromAlias)
+			sb.WriteString(b.QuoteIdent(qb.fromAlias))
 		}
 	}
 
@@ -654,7 +660,7 @@ func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			sb.WriteString(b.QuoteIdent(o.column))
+			sb.WriteString(quoteIdentPart(b, o.column))
 			sb.WriteString(" ")
 			sb.WriteString(o.dir.String())
 		}

@@ -310,7 +310,7 @@ func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
 
 	if j.alias != "" {
 		sb.WriteString(" AS ")
-		sb.WriteString(j.alias)
+		sb.WriteString(b.QuoteIdent(j.alias))
 	}
 
 	// ON 条件

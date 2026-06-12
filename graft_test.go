@@ -344,7 +344,7 @@ func TestJoin(t *testing.T) {
 		On("users.dept_id", "d.id").
 		Build(Mssql)
 	eq(t, "join", sql, args,
-		"SELECT id, name, d.name AS dept_name FROM [users] INNER JOIN [departments] AS d ON [users].[dept_id] = [d].[id]", nil)
+		"SELECT id, name, d.name AS dept_name FROM [users] INNER JOIN [departments] AS [d] ON [users].[dept_id] = [d].[id]", nil)
 }
 
 func TestJoinWithParamCondition(t *testing.T) {
@@ -355,7 +355,7 @@ func TestJoinWithParamCondition(t *testing.T) {
 		AndOn("o.amount").Gte(1000).
 		Build()
 	eq(t, "join with param", sql, args,
-		"SELECT * FROM `users` INNER JOIN `orders` AS o ON `users`.`id` = `o`.`user_id` AND `o`.`status` = ? AND `o`.`amount` >= ?",
+		"SELECT * FROM `users` INNER JOIN `orders` AS `o` ON `users`.`id` = `o`.`user_id` AND `o`.`status` = ? AND `o`.`amount` >= ?",
 		[]any{"active", 1000})
 }
 
@@ -366,7 +366,7 @@ func TestLeftJoin(t *testing.T) {
 		On("u.id", "o.user_id").
 		Build()
 	eq(t, "left join", sql, args,
-		"SELECT u.id, o.id AS order_id FROM `users` AS u LEFT JOIN `orders` AS o ON `u`.`id` = `o`.`user_id`", nil)
+		"SELECT u.id, o.id AS order_id FROM `users` AS `u` LEFT JOIN `orders` AS `o` ON `u`.`id` = `o`.`user_id`", nil)
 }
 
 // ─── 14. RETURNING ───
@@ -688,7 +688,7 @@ func TestSelectSubqueryOnly(t *testing.T) {
 		SelectSubquery(inner, "order_count").
 		Build(Mssql)
 	eq(t, "select subquery only", sql, args,
-		"SELECT name, (SELECT COUNT(*) FROM [orders] WHERE [user_id] = [u].[id]) AS [order_count] FROM [users] AS u",
+		"SELECT name, (SELECT COUNT(*) FROM [orders] WHERE [user_id] = [u].[id]) AS [order_count] FROM [users] AS [u]",
 		nil)
 }
 
@@ -789,7 +789,7 @@ func TestOnGroupInPostgres(t *testing.T) {
 		}).
 		Build(Postgres)
 	eq(t, "on group in postgres", sql, args,
-		`SELECT * FROM "a" INNER JOIN "b" AS b ON "a"."id" = "b"."a_id" AND ("b"."status" IN ($1, $2))`,
+		`SELECT * FROM "a" INNER JOIN "b" AS "b" ON "a"."id" = "b"."a_id" AND ("b"."status" IN ($1, $2))`,
 		[]any{"active", "pending"})
 }
 
@@ -801,7 +801,7 @@ func TestOnGroupInMssql(t *testing.T) {
 		}).
 		Build(Mssql)
 	eq(t, "on group in mssql", sql, args,
-		"SELECT * FROM [a] INNER JOIN [b] AS b ON [a].[id] = [b].[a_id] AND ([b].[status] IN (@p1, @p2))",
+		"SELECT * FROM [a] INNER JOIN [b] AS [b] ON [a].[id] = [b].[a_id] AND ([b].[status] IN (@p1, @p2))",
 		[]any{"active", "pending"})
 }
 
@@ -837,7 +837,7 @@ func TestOnCondBuilderIn(t *testing.T) {
 		AndOn("b.status").In("active", "pending").
 		Build(Postgres)
 	eq(t, "on cond builder in", sql, args,
-		`SELECT * FROM "a" INNER JOIN "b" AS b ON "a"."id" = "b"."a_id" AND "b"."status" IN ($1, $2)`,
+		`SELECT * FROM "a" INNER JOIN "b" AS "b" ON "a"."id" = "b"."a_id" AND "b"."status" IN ($1, $2)`,
 		[]any{"active", "pending"})
 }
 
@@ -847,7 +847,7 @@ func TestOnCondBuilderNotIn(t *testing.T) {
 		AndOn("b.status").NotIn("deleted", "banned").
 		Build(Mssql)
 	eq(t, "on cond builder not in", sql, args,
-		"SELECT * FROM [a] INNER JOIN [b] AS b ON [a].[id] = [b].[a_id] AND [b].[status] NOT IN (@p1, @p2)",
+		"SELECT * FROM [a] INNER JOIN [b] AS [b] ON [a].[id] = [b].[a_id] AND [b].[status] NOT IN (@p1, @p2)",
 		[]any{"deleted", "banned"})
 }
 
@@ -898,7 +898,25 @@ func TestCrossJoin(t *testing.T) {
 		CrossJoin("orders").
 		Build()
 	eq(t, "cross join", sql, args,
-		"SELECT a.id, b.id FROM `users` AS a CROSS JOIN `orders`", nil)
+		"SELECT a.id, b.id FROM `users` AS `a` CROSS JOIN `orders`", nil)
+}
+
+func TestCrossJoinAs(t *testing.T) {
+	sql, args := Select("a.id", "b.name").
+		From("users", "a").
+		CrossJoinAs("departments", "b").
+		Build()
+	eq(t, "cross join as", sql, args,
+		"SELECT a.id, b.name FROM `users` AS `a` CROSS JOIN `departments` AS `b`", nil)
+}
+
+func TestCrossJoinAsPostgres(t *testing.T) {
+	sql, args := Select("a.id", "d.name").
+		From("users", "a").
+		CrossJoinAs("departments", "d").
+		Build(Postgres)
+	eq(t, "cross join as postgres", sql, args,
+		`SELECT a.id, d.name FROM "users" AS "a" CROSS JOIN "departments" AS "d"`, nil)
 }
 
 // ─── 40. FromSubquery ───
@@ -913,7 +931,7 @@ func TestFromSubquery(t *testing.T) {
 		AndWhere("m.max_amt").Gt(1000).
 		Build(Postgres)
 	eq(t, "from subquery", sql, args,
-		`SELECT u.id, m.max_amt FROM (SELECT user_id, MAX(amount) AS max_amt FROM "orders" GROUP BY user_id) AS m WHERE "m.max_amt" > $1`,
+		`SELECT u.id, m.max_amt FROM (SELECT user_id, MAX(amount) AS max_amt FROM "orders" GROUP BY user_id) AS "m" WHERE "m.max_amt" > $1`,
 		[]any{1000})
 }
 
@@ -931,7 +949,7 @@ func TestJoinAndGroup(t *testing.T) {
 		}).
 		Build(Postgres)
 	eq(t, "join and group", sql, args,
-		`SELECT * FROM "a" INNER JOIN "b" AS b ON "a"."id" = "b"."a_id" AND ("b"."status" = $1 OR "b"."priority" = $2) AND ("b"."region" = $3)`,
+		`SELECT * FROM "a" INNER JOIN "b" AS "b" ON "a"."id" = "b"."a_id" AND ("b"."status" = $1 OR "b"."priority" = $2) AND ("b"."region" = $3)`,
 		[]any{"active", 5, "us"})
 }
 
@@ -948,7 +966,7 @@ func TestJoinSubquery(t *testing.T) {
 		On("u.id", "m.user_id").
 		Build(Postgres)
 	eq(t, "join subquery", sql, args,
-		`SELECT u.id, m.max_amt FROM "users" AS u INNER JOIN (SELECT user_id, MAX(amount) AS max_amt FROM "orders" GROUP BY user_id) AS m ON "u"."id" = "m"."user_id"`,
+		`SELECT u.id, m.max_amt FROM "users" AS "u" INNER JOIN (SELECT user_id, MAX(amount) AS max_amt FROM "orders" GROUP BY user_id) AS "m" ON "u"."id" = "m"."user_id"`,
 		nil)
 }
 
@@ -964,7 +982,7 @@ func TestJoinCTE(t *testing.T) {
 		On("u.id", "r.user_id").
 		Build(Postgres)
 	eq(t, "join cte", sql, args,
-		`WITH user_totals AS (SELECT user_id, SUM(amount) AS total FROM "orders" GROUP BY user_id) SELECT u.id, r.total FROM "users" AS u INNER JOIN user_totals AS r ON "u"."id" = "r"."user_id"`,
+		`WITH user_totals AS (SELECT user_id, SUM(amount) AS total FROM "orders" GROUP BY user_id) SELECT u.id, r.total FROM "users" AS "u" INNER JOIN user_totals AS "r" ON "u"."id" = "r"."user_id"`,
 		nil)
 }
 
@@ -984,7 +1002,7 @@ func TestRecursiveCTE(t *testing.T) {
 			anchor, recursive, UnionAll).
 		Build(Postgres)
 	eq(t, "recursive cte", sql, args,
-		`WITH RECURSIVE org_tree (id, name, manager_id) AS (SELECT id, name, manager_id FROM "employees" WHERE "manager_id" IS NULL UNION ALL SELECT e.id, e.name, e.manager_id FROM "employees" AS e INNER JOIN "org_tree" AS t ON "e"."manager_id" = "t"."id") SELECT * FROM "org_tree"`,
+		`WITH RECURSIVE org_tree (id, name, manager_id) AS (SELECT id, name, manager_id FROM "employees" WHERE "manager_id" IS NULL UNION ALL SELECT e.id, e.name, e.manager_id FROM "employees" AS "e" INNER JOIN "org_tree" AS "t" ON "e"."manager_id" = "t"."id") SELECT * FROM "org_tree"`,
 		nil)
 }
 
@@ -1162,7 +1180,7 @@ func TestSelectIdentQualified(t *testing.T) {
 	// 合格标识符引用
 	sql, _ := SelectIdent("d.name").From("users", "d").Build()
 	eq(t, "select ident qualified", sql, nil,
-		"SELECT `d`.`name` FROM `users` AS d", nil)
+		"SELECT `d`.`name` FROM `users` AS `d`", nil)
 }
 
 func TestSelectIdentWithAlias(t *testing.T) {
@@ -1176,7 +1194,7 @@ func TestSelectIdentQualifiedAlias(t *testing.T) {
 	// 合格标识符 + 别名
 	sql, _ := SelectIdent("d.name AS dept_name").From("users", "d").Build()
 	eq(t, "select ident qualified alias", sql, nil,
-		"SELECT `d`.`name` AS `dept_name` FROM `users` AS d", nil)
+		"SELECT `d`.`name` AS `dept_name` FROM `users` AS `d`", nil)
 }
 
 func TestSelectIdentExprAlias(t *testing.T) {
@@ -1206,7 +1224,7 @@ func TestGroupByIdentQualified(t *testing.T) {
 	sql, _ := Select("d.dept", "COUNT(*) AS cnt").From("users", "d").
 		GroupByIdent("d.dept").Build(Postgres)
 	eq(t, "group by ident qualified", sql, nil,
-		`SELECT d.dept, COUNT(*) AS cnt FROM "users" AS d GROUP BY "d"."dept"`, nil)
+		`SELECT d.dept, COUNT(*) AS cnt FROM "users" AS "d" GROUP BY "d"."dept"`, nil)
 }
 
 // ─── 47. Phase 1 + 2 边界场景 ───
@@ -1254,7 +1272,7 @@ func TestSelectIdentMixed(t *testing.T) {
 	sql, _ := SelectIdent("id", "d.name AS dept", "COUNT(*) AS cnt").
 		From("users", "d").Build()
 	eq(t, "select ident mixed", sql, nil,
-		"SELECT `id`, `d`.`name` AS `dept`, COUNT(*) AS `cnt` FROM `users` AS d", nil)
+		"SELECT `id`, `d`.`name` AS `dept`, COUNT(*) AS `cnt` FROM `users` AS `d`", nil)
 }
 
 // SelectIdent + SelectSubquery 共存
