@@ -1,6 +1,7 @@
 package graft
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -848,4 +849,157 @@ func TestOnCondBuilderNotIn(t *testing.T) {
 	eq(t, "on cond builder not in", sql, args,
 		"SELECT * FROM [a] INNER JOIN [b] AS b ON [a].[id] = [b].[a_id] AND [b].[status] NOT IN (@p1, @p2)",
 		[]any{"deleted", "banned"})
+}
+
+// ─── 38. InsertSelect ───
+
+func TestInsertSelectBasic(t *testing.T) {
+	sql, args := InsertInto("archive_users").
+		Columns("id", "name", "created_at").
+		InsertSelect(
+			Select("id", "name", "created_at").From("users").
+				AndWhere("status").Eq("deleted"),
+		).
+		Build(Postgres)
+	eq(t, "insert select basic", sql, args,
+		`INSERT INTO "archive_users" ("id", "name", "created_at") SELECT id, name, created_at FROM "users" WHERE "status" = $1`,
+		[]any{"deleted"})
+}
+
+func TestInsertSelectMysql(t *testing.T) {
+	sql, args := InsertInto("archive_users").
+		Columns("id", "name").
+		InsertSelect(
+			Select("id", "name").From("users").
+				AndWhere("status").Eq("deleted"),
+		).
+		Build(Mysql)
+	eq(t, "insert select mysql", sql, args,
+		"INSERT INTO `archive_users` (`id`, `name`) SELECT id, name FROM `users` WHERE `status` = ?",
+		[]any{"deleted"})
+}
+
+func TestInsertSelectPostgresReturning(t *testing.T) {
+	sql, args := InsertInto("archive_users").
+		Columns("id").
+		InsertSelect(Select("id").From("users").AndWhere("active").Eq(true)).
+		Returning("id").
+		Build(Postgres)
+	eq(t, "insert select postgres returning", sql, args,
+		`INSERT INTO "archive_users" ("id") SELECT id FROM "users" WHERE "active" = $1 RETURNING id`,
+		[]any{true})
+}
+
+// ─── 39. CROSS JOIN ───
+
+func TestCrossJoin(t *testing.T) {
+	sql, args := Select("a.id", "b.id").
+		From("users", "a").
+		CrossJoin("orders").
+		Build()
+	eq(t, "cross join", sql, args,
+		"SELECT a.id, b.id FROM `users` AS a CROSS JOIN `orders`", nil)
+}
+
+// ─── 40. FromSubquery ───
+
+func TestFromSubquery(t *testing.T) {
+	sub := Select("user_id", "MAX(amount) AS max_amt").
+		From("orders").
+		GroupBy("user_id")
+
+	sql, args := Select("u.id", "m.max_amt").
+		FromSubquery(sub, "m").
+		AndWhere("m.max_amt").Gt(1000).
+		Build(Postgres)
+	eq(t, "from subquery", sql, args,
+		`SELECT u.id, m.max_amt FROM (SELECT user_id, MAX(amount) AS max_amt FROM "orders" GROUP BY user_id) AS m WHERE "m.max_amt" > $1`,
+		[]any{1000})
+}
+
+// ─── 41. JOIN ON 子分组 ───
+
+func TestJoinAndGroup(t *testing.T) {
+	sql, args := Select("*").From("a").
+		Join("b", "b").On("a.id", "b.a_id").
+		AndOnGroup(func(og *OnGroupBuilder) {
+			og.AndOn("b.status").Eq("active")
+			og.OrOn("b.priority").Eq(5)
+		}).
+		AndOnGroup(func(og *OnGroupBuilder) {
+			og.AndOn("b.region").Eq("us")
+		}).
+		Build(Postgres)
+	eq(t, "join and group", sql, args,
+		`SELECT * FROM "a" INNER JOIN "b" AS b ON "a"."id" = "b"."a_id" AND ("b"."status" = $1 OR "b"."priority" = $2) AND ("b"."region" = $3)`,
+		[]any{"active", 5, "us"})
+}
+
+// ─── 42. 子查询 JOIN ───
+
+func TestJoinSubquery(t *testing.T) {
+	sub := Select("user_id", "MAX(amount) AS max_amt").
+		From("orders").
+		GroupBy("user_id")
+
+	sql, args := Select("u.id", "m.max_amt").
+		From("users", "u").
+		JoinSubquery(sub, "m").
+		On("u.id", "m.user_id").
+		Build(Postgres)
+	eq(t, "join subquery", sql, args,
+		`SELECT u.id, m.max_amt FROM "users" AS u INNER JOIN (SELECT user_id, MAX(amount) AS max_amt FROM "orders" GROUP BY user_id) AS m ON "u"."id" = "m"."user_id"`,
+		nil)
+}
+
+// ─── 43. CTE JOIN ───
+
+func TestJoinCTE(t *testing.T) {
+	sql, args := Select("u.id", "r.total").
+		From("users", "u").
+		WithCTE("user_totals",
+			Select("user_id", "SUM(amount) AS total").
+				From("orders").GroupBy("user_id")).
+		JoinCTE("user_totals", "r").
+		On("u.id", "r.user_id").
+		Build(Postgres)
+	eq(t, "join cte", sql, args,
+		`WITH user_totals AS (SELECT user_id, SUM(amount) AS total FROM "orders" GROUP BY user_id) SELECT u.id, r.total FROM "users" AS u INNER JOIN user_totals AS r ON "u"."id" = "r"."user_id"`,
+		nil)
+}
+
+// ─── 44. 递归 CTE ───
+
+func TestRecursiveCTE(t *testing.T) {
+	anchor := Select("id", "name", "manager_id").
+		From("employees").
+		AndWhere("manager_id").IsNull()
+	recursive := Select("e.id", "e.name", "e.manager_id").
+		From("employees", "e").
+		Join("org_tree", "t").On("e.manager_id", "t.id")
+
+	sql, args := Select("*").
+		From("org_tree").
+		WithRecursive("org_tree", []string{"id", "name", "manager_id"},
+			anchor, recursive, UnionAll).
+		Build(Postgres)
+	eq(t, "recursive cte", sql, args,
+		`WITH RECURSIVE org_tree (id, name, manager_id) AS (SELECT id, name, manager_id FROM "employees" WHERE "manager_id" IS NULL UNION ALL SELECT e.id, e.name, e.manager_id FROM "employees" AS e INNER JOIN "org_tree" AS t ON "e"."manager_id" = "t"."id") SELECT * FROM "org_tree"`,
+		nil)
+}
+
+func TestRecursiveCTESecondIsRecursive(t *testing.T) {
+	nonRec := Select("1").From("x")
+
+	sql, _ := Select("*").From("main").
+		WithCTE("non_rec", nonRec).
+		WithRecursive("rec", nil,
+			Select("1").From("x"),
+			Select("1").From("rec"),
+			UnionAll).
+		Build()
+	// 任意 CTE 递归时整体加 RECURSIVE 关键字（紧跟 WITH 之后）。
+	if !strings.Contains(sql, "RECURSIVE") {
+		t.Errorf("RECURSIVE keyword should appear when any CTE is recursive, got: %s", sql)
+	}
 }

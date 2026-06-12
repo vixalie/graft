@@ -324,8 +324,8 @@ func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
 			case onCondEq:
 				fmt.Fprintf(&sb, "%s = %s", quoteQualifiedColumn(b, c.left), quoteQualifiedColumn(b, c.right))
 			case onCondValue:
-				*idx++
 				fmt.Fprintf(&sb, "%s %s %s", quoteQualifiedColumn(b, c.col), c.op, b.Placeholder(*idx))
+				*idx++
 				*args = append(*args, c.val)
 			case onCondIn:
 				sb.WriteString(quoteQualifiedColumn(b, c.col))
@@ -350,8 +350,8 @@ func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
 					}
 					switch gc.kind {
 					case onCondValue:
-						*idx++
 						fmt.Fprintf(&sb, "%s %s %s", quoteQualifiedColumn(b, gc.col), gc.op, b.Placeholder(*idx))
+						*idx++
 						*args = append(*args, gc.val)
 					case onCondIn:
 						sb.WriteString(quoteQualifiedColumn(b, gc.col))
