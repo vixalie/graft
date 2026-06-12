@@ -483,7 +483,7 @@ func TestInSubquery(t *testing.T) {
 		AndWhere("user_id").InSubquery(inner).
 		Build()
 	eq(t, "in subquery", sql, args,
-		"SELECT * FROM `orders` WHERE `user_id` IN (SELECT `id` FROM `banned_users` WHERE `status` = ?)",
+		"SELECT * FROM `orders` WHERE `user_id` IN (SELECT id FROM `banned_users` WHERE `status` = ?)",
 		[]any{"active"})
 }
 
@@ -664,7 +664,7 @@ func TestParameterContinuity(t *testing.T) {
 		AndWhere("amount").Gt(100).
 		Build(Postgres)
 	eq(t, "parameter continuity", sql, args,
-		`SELECT * FROM "orders" WHERE "status" = $1 AND "user_id" IN (SELECT "id" FROM "users" WHERE "age" > $2) AND "amount" > $3`,
+		`SELECT * FROM "orders" WHERE "status" = $1 AND "user_id" IN (SELECT id FROM "users" WHERE "age" > $2) AND "amount" > $3`,
 		[]any{"active", 18, 100})
 }
 
