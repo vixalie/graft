@@ -824,9 +824,9 @@ func (qb *QueryBuilder) addWhereColumnRef(col string, op Op, refCol string, logi
 	})
 }
 
-func (qb *QueryBuilder) addWhereRaw(sql string, args []any, logic LogicOp) {
+func (qb *QueryBuilder) addWhereRaw(column string, sql string, args []any, logic LogicOp) {
 	qb.wheres = append(qb.wheres, whereGroup{
 		logic: logic,
-		kind:  whereKindRaw{sql, args},
+		kind:  whereKindRaw{column: column, sql: sql, args: args},
 	})
 }

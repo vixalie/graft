@@ -80,8 +80,9 @@ type whereKindColumnRef struct {
 func (k whereKindColumnRef) isWhereKind() {}
 
 type whereKindRaw struct {
-	sql  string
-	args []any
+	column string
+	sql    string
+	args   []any
 }
 
 func (k whereKindRaw) isWhereKind() {}
@@ -99,7 +100,7 @@ type whereCollector interface {
 	addWhereExists(sub *QueryBuilder, negated bool, logic LogicOp)
 	addWhereGroup(groups []whereGroup, logic LogicOp)
 	addWhereColumnRef(col string, op Op, refCol string, logic LogicOp)
-	addWhereRaw(sql string, args []any, logic LogicOp)
+	addWhereRaw(column string, sql string, args []any, logic LogicOp)
 }
 
 // ─── WhereAdder ───
@@ -289,7 +290,7 @@ func (w *WhereAdder) LtCol(col string) *QueryBuilder {
 // ─── 原始 SQL 逃生舱 ───
 
 func (w *WhereAdder) Raw(sql string, args ...any) *QueryBuilder {
-	w.collector.addWhereRaw(sql, args, w.logic)
+	w.collector.addWhereRaw(w.column, sql, args, w.logic)
 	return w.parent
 }
 
@@ -396,10 +397,10 @@ func (a *groupAdapter) addWhereColumnRef(col string, op Op, refCol string, logic
 	})
 }
 
-func (a *groupAdapter) addWhereRaw(sql string, args []any, logic LogicOp) {
+func (a *groupAdapter) addWhereRaw(column string, sql string, args []any, logic LogicOp) {
 	a.group.groups = append(a.group.groups, whereGroup{
 		logic: logic,
-		kind:  whereKindRaw{sql, args},
+		kind:  whereKindRaw{column: column, sql: sql, args: args},
 	})
 }
 
@@ -512,6 +513,9 @@ func buildSingleWhere(w whereGroup, b Backend, idx *int) (string, []any) {
 
 	case whereKindRaw:
 		*idx += len(k.args)
+		if k.column != "" {
+			return fmt.Sprintf("%s %s", quoteQualifiedColumn(b, k.column), k.sql), k.args
+		}
 		return k.sql, k.args
 
 	default:
