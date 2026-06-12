@@ -1,0 +1,245 @@
+# graft
+
+轻量多后端动态 SQL 查询构建器，Go 语言版本。
+
+## 设计哲学
+
+- **"SQL 字符串骨架 + 参数填充"**：所有用户输入走 `[]any`，SQL 字符串只含关键字、标识符、占位符
+- **直觉式链式调用**：直接 `AndWhere("col").Eq(val)` 写 SQL 的直觉
+- **可选条件原生支持**：`EqOpt` / `LikeOpt` / `SetOpt` / `When` —— 零值或 nil 自动跳过
+- **闭包即括号**：`AndGroup(func(g){...})` 直接对应 `AND (...)`
+- **多后端抽象**：`Backend` interface 封装方言差异，`Build(backend)` 时选择
+
+## 特性
+
+- [x] CRUD 全覆盖：SELECT / INSERT / UPDATE / DELETE
+- [x] 5 种后端方言：Postgres / MySQL / MariaDB / MSSQL / SQLite
+- [x] 丰富的 WHERE 条件：`=`, `<>`, `>`, `>=`, `<`, `<=`, `LIKE`, `IN`, `NOT IN`, `BETWEEN`, `IS NULL`, `EXISTS`
+- [x] 可选条件自动跳过：`EqOpt`, `LikeOpt`, `SetOpt`, `GteOpt` ...
+- [x] WHERE 分组嵌套：`AndGroup` / `OrGroup` 无限嵌套
+- [x] JOIN 支持：`INNER`, `LEFT`, `RIGHT`, `FULL OUTER`, `CROSS`，含参数化 ON 条件
+- [x] 子查询：FROM 子查询、WHERE 子查询、JOIN 子查询
+- [x] CTE：简单 CTE 与递归 CTE（`WITH RECURSIVE`）
+- [x] RETURNING / OUTPUT：Postgres / SQLite / MSSQL
+- [x] UPSERT：ON CONFLICT (Postgres / SQLite) / ON DUPLICATE KEY (MySQL)
+- [x] GROUP BY / HAVING / ORDER BY / LIMIT / OFFSET
+- [x] 列引用比较：`col1 = col2`
+- [x] 原始 SQL 逃生舱：`Raw(sql, args...)`
+- [x] 安全防护：UPDATE/DELETE 无 WHERE 默认 panic，可显式放行
+- [x] 白名单 ORDER BY：`OrderBySafe` 防止 SQL 注入
+- [x] 零外部依赖
+
+## 安装
+
+```bash
+go get github.com/vixalie/graft
+```
+
+## 快速开始
+
+### SELECT
+
+```go
+import "github.com/vixalie/graft"
+
+sql, args := graft.Select("id", "name").
+    From("users").
+    AndWhere("status").Eq("active").
+    Build(graft.Postgres)
+
+// sql:  SELECT "id", "name" FROM "users" WHERE "status" = $1
+// args: ["active"]
+```
+
+### INSERT
+
+```go
+sql, args := graft.InsertInto("users").
+    Columns("name", "age", "dept").
+    Values("alice", 30, "eng").
+    Build()
+
+// sql:  INSERT INTO `users` (`name`, `age`, `dept`) VALUES (?, ?, ?)
+// args: ["alice", 30, "eng"]
+```
+
+### UPDATE
+
+```go
+sql, args := graft.Update("users").
+    Set("name", "bob").
+    Set("age", 25).
+    AndWhere("id").Eq(42).
+    Build()
+
+// sql:  UPDATE `users` SET `name` = ?, `age` = ? WHERE `id` = ?
+// args: ["bob", 25, 42]
+```
+
+### DELETE
+
+```go
+sql, args := graft.DeleteFrom("users").
+    AndWhere("id").Eq(42).
+    Build()
+
+// sql:  DELETE FROM `users` WHERE `id` = ?
+// args: [42]
+```
+
+## 后端支持
+
+| 后端       | 占位符    | 标识符引用 | RETURNING | ON CONFLICT / UPSERT        |
+| ---------- | --------- | ---------- | --------- | --------------------------- |
+| Postgres   | `$1`      | `"col"`    | RETURNING | ON CONFLICT DO …            |
+| MySQL      | `?`       | `` `col` `` | 不支持     | ON DUPLICATE KEY UPDATE     |
+| MariaDB    | `?`       | `` `col` `` | 不支持     | ON DUPLICATE KEY UPDATE     |
+| MSSQL      | `@p1`     | `[col]`    | OUTPUT    | 不支持（需用 MERGE）        |
+| SQLite     | `?`       | `"col"`    | RETURNING | ON CONFLICT DO …            |
+
+默认无参数时使用 MySQL 风格。通过 `Build(backend)` 选择后端：
+
+```go
+graft.Select("*").From("users").Build()               // 默认 MySQL
+graft.Select("*").From("users").Build(graft.Postgres)  // Postgres $1, $2...
+graft.Select("*").From("users").Build(graft.Mssql)     // MSSQL @p1, @p2...
+graft.Select("*").From("users").Build(graft.Sqlite)    // SQLite "col"
+graft.Select("*").From("users").Build(graft.MariaDB)   // MariaDB（同 MySQL）
+```
+
+## 高级用法
+
+### 可选条件（自动跳过零值）
+
+```go
+sql, args := graft.Select("*").From("users").
+    AndWhere("name").LikeOpt(params.Name).   // *string, nil 或 "" → 跳过
+    AndWhere("dept").EqOpt(params.Dept).     // string, "" → 跳过
+    AndWhere("age").GteOpt(params.MinAge).   // int, 0 → 跳过
+    Build()
+```
+
+### WHERE 分组
+
+```go
+sql, args := graft.Select("*").From("orders").
+    AndGroup(func(g *graft.GroupBuilder) {
+        g.OrWhere("status").Eq("active")
+        g.OrWhere("status").Eq("pending")
+    }).
+    AndWhere("amount").Gt(1000).
+    Build()
+
+// WHERE (`status` = ? OR `status` = ?) AND `amount` > ?
+```
+
+### JOIN
+
+```go
+sql, args := graft.Select("*").From("users").
+    Join("orders", "o").
+    On("users.id", "o.user_id").
+    AndOn("o.status").Eq("active").
+    Build()
+
+// INNER JOIN `orders` AS o ON `users`.`id` = `o`.`user_id` AND `o`.`status` = ?
+```
+
+### CTE 与递归 CTE
+
+```go
+sql, args := graft.Select("id", "name").
+    From("users").
+    WithCTE("recent_users",
+        graft.Select("id", "name").From("users").AndWhere("status").Eq("active"),
+    ).
+    Build()
+```
+
+### RETURNING
+
+```go
+sql, args := graft.InsertInto("users").
+    Columns("name", "age").
+    Values("alice", 30).
+    Returning("id").
+    Build(graft.Postgres)
+
+// INSERT INTO "users" ("name", "age") VALUES ($1, $2) RETURNING id
+```
+
+### UPSERT
+
+```go
+sql, args := graft.InsertInto("users").
+    Columns("id", "name", "age").
+    Values(1, "alice", 30).
+    OnConflictDo([]string{"id"}, graft.DoUpdate{
+        Set: []graft.SetClause{{Column: "name", Value: "alice"}},
+    }).
+    Build(graft.Postgres)
+```
+
+### 条件执行
+
+```go
+sql, args := graft.Select("*").From("users").
+    When(params.Dept != "", func(q *graft.QueryBuilder) *graft.QueryBuilder {
+        return q.AndWhere("dept").Eq(params.Dept)
+    }).
+    Build()
+```
+
+### 列引用比较
+
+```go
+sql, args := graft.Select("*").From("orders").
+    AndWhere("orders.user_id").EqCol("users.id").
+    Build()
+```
+
+### 子查询
+
+```go
+inner := graft.Select("id").From("banned_users").
+    AndWhere("status").Eq("active")
+
+sql, args := graft.Select("*").From("orders").
+    AndWhere("user_id").InSubquery(inner).
+    Build()
+```
+
+### 白名单 ORDER BY
+
+```go
+sql, args := graft.Select("*").From("users").
+    OrderBySafe(params.SortBy, graft.SortAsc, []string{"id", "name", "created_at"}).
+    Build()
+// 传入不在白名单的列名 → panic
+```
+
+### 原始 SQL
+
+```go
+sql, args := graft.Select("*").From("users").
+    AndWhere("created_at").Raw(">= DATE_SUB(NOW(), INTERVAL ? DAY)", 7).
+    Build()
+```
+
+## 安全防护
+
+- **UPDATE 无 SET 子句** → panic
+- **UPDATE 无 WHERE** → panic（除非调用 `AllowUnsafeUpdate()`）
+- **DELETE 无 WHERE** → panic（除非调用 `AllowUnsafeDelete()`）
+- **`OrderBySafe`**：列名白名单校验，非法列名 panic
+- **所有值走参数化查询**，永不进入 SQL 字符串
+
+## 测试
+
+```bash
+go test -v -count=1 ./...
+```
+
+## 许可证
+
+本项目使用 [Apache License 2.0](LICENSE)。你可以自由使用、修改和分发，但必须保留原始版权声明和许可证文本。修改后的文件需标注变更，不承担任何担保责任。
