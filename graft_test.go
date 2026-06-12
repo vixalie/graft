@@ -666,3 +666,26 @@ func TestParameterContinuity(t *testing.T) {
 		`SELECT * FROM "orders" WHERE "status" = $1 AND "user_id" IN (SELECT "id" FROM "users" WHERE "age" > $2) AND "amount" > $3`,
 		[]any{"active", 18, 100})
 }
+
+// ─── 29. SelectSubquery 标量子查询 ───
+
+func TestSelectSubquery(t *testing.T) {
+	inner := Select("MAX(age)").From("profiles").AndWhere("active").Eq(true)
+	sql, args := Select("id").From("users").
+		SelectSubquery(inner, "max_age").
+		Build(Postgres)
+	eq(t, "select subquery", sql, args,
+		`SELECT id, (SELECT MAX(age) FROM "profiles" WHERE "active" = $1) AS "max_age" FROM "users"`,
+		[]any{true})
+}
+
+func TestSelectSubqueryOnly(t *testing.T) {
+	inner := Select("COUNT(*)").From("orders").AndWhere("user_id").EqCol("u.id")
+	sql, args := Select("name").
+		From("users", "u").
+		SelectSubquery(inner, "order_count").
+		Build(Mssql)
+	eq(t, "select subquery only", sql, args,
+		"SELECT name, (SELECT COUNT(*) FROM [orders] WHERE [user_id] = [u].[id]) AS [order_count] FROM [users] AS u",
+		nil)
+}

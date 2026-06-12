@@ -11,6 +11,7 @@ type QueryBuilder struct {
 	// SELECT
 	selectMode bool
 	columns    []string
+	selectSubs []selectSubquery // 标量子查询列
 	from       string
 	fromAlias  string
 	fromSub    *QueryBuilder // FROM 子查询
@@ -379,9 +380,7 @@ func (qb *QueryBuilder) AllowUnsafeDelete() *QueryBuilder {
 
 // SelectSubquery 在 SELECT 列表中添加标量子查询。
 func (qb *QueryBuilder) SelectSubquery(sub *QueryBuilder, alias string) *QueryBuilder {
-	// 构建时在 SELECT 列中用子查询 SQL+alias 替代
-	// 存为特殊列标记
-	qb.columns = append(qb.columns, "")
+	qb.selectSubs = append(qb.selectSubs, selectSubquery{sub: sub, alias: alias})
 	return qb
 }
 
@@ -465,7 +464,10 @@ func (qb *QueryBuilder) checkSafety(b Backend) {
 func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int, args *[]any) {
 	sb.WriteString("SELECT ")
 
-	if len(qb.columns) == 0 {
+	hasCols := len(qb.columns) > 0
+	hasSubs := len(qb.selectSubs) > 0
+
+	if !hasCols && !hasSubs {
 		sb.WriteString("*")
 	} else {
 		for i, col := range qb.columns {
@@ -473,6 +475,14 @@ func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int
 				sb.WriteString(", ")
 			}
 			sb.WriteString(col)
+		}
+		for i, ss := range qb.selectSubs {
+			if hasCols || i > 0 {
+				sb.WriteString(", ")
+			}
+			subSQL, subArgs := ss.sub.buildWithOffset(b, idx)
+			fmt.Fprintf(sb, "(%s) AS %s", subSQL, b.QuoteIdent(ss.alias))
+			*args = append(*args, subArgs...)
 		}
 	}
 

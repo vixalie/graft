@@ -136,3 +136,9 @@ type cteNode struct {
 	unionType UnionType
 	isRec     bool
 }
+
+// selectSubquery 表示 SELECT 列表中的标量子查询列。
+type selectSubquery struct {
+	sub   *QueryBuilder
+	alias string
+}
