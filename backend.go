@@ -23,6 +23,12 @@ type Backend interface {
 
 	// OnConflict 返回 ON CONFLICT 子句。
 	OnConflict(columns []string, action ConflictAction, set []SetClause) string
+
+	// SupportsJoinType 返回是否支持指定 JOIN 类型。
+	SupportsJoinType(jt joinType) bool
+
+	// SupportsUpsertSyntax 返回是否支持指定 ON CONFLICT 动作。
+	SupportsUpsertSyntax(action ConflictAction) bool
 }
 
 // ─── 全局 Backend 单例 ───
@@ -87,6 +93,9 @@ func (b *postgresBackend) OnConflict(columns []string, action ConflictAction, se
 	return fmt.Sprintf("ON CONFLICT (%s) DO UPDATE SET %s", joinStrings(columns, ", "), joinStrings(assigns, ", "))
 }
 
+func (b *postgresBackend) SupportsJoinType(jt joinType) bool         { return true }
+func (b *postgresBackend) SupportsUpsertSyntax(a ConflictAction) bool { return true }
+
 // ─── MySQL ───
 
 type mysqlBackend struct{}
@@ -139,6 +148,11 @@ func (b *mysqlBackend) OnConflict(columns []string, action ConflictAction, set [
 	return fmt.Sprintf("ON DUPLICATE KEY UPDATE %s", joinStrings(assigns, ", "))
 }
 
+func (b *mysqlBackend) SupportsJoinType(jt joinType) bool { return true }
+func (b *mysqlBackend) SupportsUpsertSyntax(a ConflictAction) bool {
+	return a != ConflictDoNothing
+}
+
 // ─── MSSQL ───
 
 type mssqlBackend struct{}
@@ -183,6 +197,9 @@ func (b *mssqlBackend) OnConflict(columns []string, action ConflictAction, set [
 	// MSSQL 不支持 ON CONFLICT，需用 MERGE
 	return ""
 }
+
+func (b *mssqlBackend) SupportsJoinType(jt joinType) bool          { return true }
+func (b *mssqlBackend) SupportsUpsertSyntax(a ConflictAction) bool { return false }
 
 // ─── SQLite ───
 
@@ -236,6 +253,11 @@ func (b *sqliteBackend) OnConflict(columns []string, action ConflictAction, set 
 	}
 	return fmt.Sprintf("ON CONFLICT (%s) DO UPDATE SET %s", joinStrings(columns, ", "), joinStrings(assigns, ", "))
 }
+
+func (b *sqliteBackend) SupportsJoinType(jt joinType) bool {
+	return jt != joinRight && jt != joinFull
+}
+func (b *sqliteBackend) SupportsUpsertSyntax(a ConflictAction) bool { return true }
 
 // ─── helper ───
 

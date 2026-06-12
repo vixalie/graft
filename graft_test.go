@@ -746,3 +746,34 @@ func TestMssqlOffsetRequiresOrderBy(t *testing.T) {
 	}()
 	Select("*").From("users").Offset(20).Build(Mssql)
 }
+
+// ─── 33. SQLite JOIN 类型与后端能力 ───
+
+func TestSqliteRightJoinPanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("SQLite RightJoin should panic")
+		}
+	}()
+	Select("*").From("a").RightJoin("b", "b").On("a.id", "b.a_id").Build(Sqlite)
+}
+
+func TestSqliteFullJoinPanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("SQLite FullJoin should panic")
+		}
+	}()
+	Select("*").From("a").FullJoin("b", "b").On("a.id", "b.a_id").Build(Sqlite)
+}
+
+func TestMysqlOnConflictDoNothingPanic(t *testing.T) {
+	defer func() {
+		if r := recover(); r == nil {
+			t.Error("MySQL ON CONFLICT DO NOTHING should panic")
+		}
+	}()
+	InsertInto("users").Columns("id", "name").Values(1, "alice").
+		OnConflict([]string{"id"}, ConflictDoNothing).
+		Build(Mysql)
+}

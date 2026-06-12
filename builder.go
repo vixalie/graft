@@ -608,6 +608,9 @@ func (qb *QueryBuilder) buildInsertBody(sb *strings.Builder, b Backend, idx *int
 
 	// ON CONFLICT / UPSERT
 	if qb.conflict != nil {
+		if !b.SupportsUpsertSyntax(qb.conflict.action) {
+			panic(fmt.Sprintf("graft: ON CONFLICT %s is not supported by this backend", qb.conflict.action))
+		}
 		setClauses := make([]SetClause, 0)
 		if qb.conflict.do != nil {
 			setClauses = qb.conflict.do.Set

@@ -248,6 +248,9 @@ func placeholders(n int) string {
 // ─── JOIN 构建 ───
 
 func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
+	if !b.SupportsJoinType(j.joinType) {
+		panic(fmt.Sprintf("graft: %s JOIN is not supported by this backend", j.joinType))
+	}
 	var sb strings.Builder
 
 	// JOIN 类型关键字
