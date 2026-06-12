@@ -495,7 +495,7 @@ func (qb *QueryBuilder) buildSelectBody(sb *strings.Builder, b Backend, idx *int
 
 	// JOIN
 	for _, j := range qb.joins {
-		joinSQL := buildJoin(b, j, idx)
+		joinSQL := buildJoin(b, j, idx, args)
 		sb.WriteString(joinSQL)
 	}
 

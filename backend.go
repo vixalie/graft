@@ -1,6 +1,9 @@
 package graft
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Backend 封装 SQL 方言差异。
 type Backend interface {
@@ -235,6 +238,16 @@ func (b *sqliteBackend) OnConflict(columns []string, action ConflictAction, set 
 }
 
 // ─── helper ───
+
+// quoteQualifiedColumn 将点分列名（如 "users.id"）拆分为各段分别引号包裹。
+// 单段（无点）也正确处理。
+func quoteQualifiedColumn(b Backend, col string) string {
+	parts := strings.Split(col, ".")
+	for i, p := range parts {
+		parts[i] = b.QuoteIdent(p)
+	}
+	return strings.Join(parts, ".")
+}
 
 func joinStrings(elems []string, sep string) string {
 	if len(elems) == 0 {

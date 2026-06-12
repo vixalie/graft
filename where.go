@@ -507,7 +507,8 @@ func buildSingleWhere(w whereGroup, b Backend, idx *int) (string, []any) {
 		return fmt.Sprintf("(%s)", subSQL), subArgs
 
 	case whereKindColumnRef:
-		return fmt.Sprintf("%s %s %s", b.QuoteIdent(k.column), k.op, k.refColumn), nil
+		return fmt.Sprintf("%s %s %s",
+			quoteQualifiedColumn(b, k.column), k.op, quoteQualifiedColumn(b, k.refColumn)), nil
 
 	case whereKindRaw:
 		*idx += len(k.args)

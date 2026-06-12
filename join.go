@@ -20,13 +20,14 @@ type joinClause struct {
 type onCondition struct {
 	kind   onConditionKind
 	logic  LogicOp
-	left   string           // 左列名（onCondEq 用）
-	right  string           // 右列名（onCondEq 用）
-	col    string           // 列名（onCondValue/onCondRaw 用）
-	val    any              // 参数值（onCondValue 用）
-	sub    []onCondition    // 子分组（onCondGroup 用）
-	rawSQL string           // 原始 SQL（onCondRaw 用）
-	rawVal []any            // 原始参数（onCondRaw 用）
+	op     Op                // 比较运算符（onCondValue 用）
+	left   string            // 左列名（onCondEq 用）
+	right  string            // 右列名（onCondEq 用）
+	col    string            // 列名（onCondValue/onCondRaw 用）
+	val    any               // 参数值（onCondValue 用）
+	sub    []onCondition     // 子分组（onCondGroup 用）
+	rawSQL string            // 原始 SQL（onCondRaw 用）
+	rawVal []any             // 原始参数（onCondRaw 用）
 }
 
 // ─── JoinOnBuilder ───
@@ -89,6 +90,33 @@ func (j *JoinOnBuilder) OrGroup(fn func(*OnGroupBuilder)) *QueryBuilder {
 	return j.builder
 }
 
+// AndOn 返回 OnCondBuilder 用于添加 AND 参数化条件。
+// 自动定位到最后一个 JOIN，可在 On() 之后继续链式调用。
+func (qb *QueryBuilder) AndOn(column string) *OnCondBuilder {
+	if len(qb.joins) == 0 {
+		panic("graft: AndOn called without a preceding Join")
+	}
+	return &OnCondBuilder{
+		builder: qb,
+		joinIdx: len(qb.joins) - 1,
+		column:  column,
+		logic:   LogicAnd,
+	}
+}
+
+// OrOn 返回 OnCondBuilder 用于添加 OR 参数化条件。
+func (qb *QueryBuilder) OrOn(column string) *OnCondBuilder {
+	if len(qb.joins) == 0 {
+		panic("graft: OrOn called without a preceding Join")
+	}
+	return &OnCondBuilder{
+		builder: qb,
+		joinIdx: len(qb.joins) - 1,
+		column:  column,
+		logic:   LogicOr,
+	}
+}
+
 // ─── OnCondBuilder ───
 
 // OnCondBuilder 是 AndOn("col") 的中间态，用于参数化值条件。
@@ -102,7 +130,7 @@ type OnCondBuilder struct {
 func (o *OnCondBuilder) Eq(val any) *QueryBuilder {
 	o.builder.joins[o.joinIdx].conditions = append(
 		o.builder.joins[o.joinIdx].conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+		onCondition{kind: onCondValue, logic: o.logic, op: OpEq, col: o.column, val: val},
 	)
 	return o.builder
 }
@@ -110,7 +138,7 @@ func (o *OnCondBuilder) Eq(val any) *QueryBuilder {
 func (o *OnCondBuilder) Neq(val any) *QueryBuilder {
 	o.builder.joins[o.joinIdx].conditions = append(
 		o.builder.joins[o.joinIdx].conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+		onCondition{kind: onCondValue, logic: o.logic, op: OpNeq, col: o.column, val: val},
 	)
 	return o.builder
 }
@@ -118,7 +146,7 @@ func (o *OnCondBuilder) Neq(val any) *QueryBuilder {
 func (o *OnCondBuilder) Gt(val any) *QueryBuilder {
 	o.builder.joins[o.joinIdx].conditions = append(
 		o.builder.joins[o.joinIdx].conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+		onCondition{kind: onCondValue, logic: o.logic, op: OpGt, col: o.column, val: val},
 	)
 	return o.builder
 }
@@ -126,7 +154,7 @@ func (o *OnCondBuilder) Gt(val any) *QueryBuilder {
 func (o *OnCondBuilder) Gte(val any) *QueryBuilder {
 	o.builder.joins[o.joinIdx].conditions = append(
 		o.builder.joins[o.joinIdx].conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+		onCondition{kind: onCondValue, logic: o.logic, op: OpGte, col: o.column, val: val},
 	)
 	return o.builder
 }
@@ -134,7 +162,7 @@ func (o *OnCondBuilder) Gte(val any) *QueryBuilder {
 func (o *OnCondBuilder) Lt(val any) *QueryBuilder {
 	o.builder.joins[o.joinIdx].conditions = append(
 		o.builder.joins[o.joinIdx].conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+		onCondition{kind: onCondValue, logic: o.logic, op: OpLt, col: o.column, val: val},
 	)
 	return o.builder
 }
@@ -142,7 +170,7 @@ func (o *OnCondBuilder) Lt(val any) *QueryBuilder {
 func (o *OnCondBuilder) Lte(val any) *QueryBuilder {
 	o.builder.joins[o.joinIdx].conditions = append(
 		o.builder.joins[o.joinIdx].conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val},
+		onCondition{kind: onCondValue, logic: o.logic, op: OpLte, col: o.column, val: val},
 	)
 	return o.builder
 }
@@ -179,13 +207,13 @@ type OnGroupCondBuilder struct {
 
 func (o *OnGroupCondBuilder) Eq(val any) *OnGroupBuilder {
 	o.group.conditions = append(o.group.conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val})
+		onCondition{kind: onCondValue, logic: o.logic, op: OpEq, col: o.column, val: val})
 	return o.group
 }
 
 func (o *OnGroupCondBuilder) Neq(val any) *OnGroupBuilder {
 	o.group.conditions = append(o.group.conditions,
-		onCondition{kind: onCondValue, logic: o.logic, col: o.column, val: val})
+		onCondition{kind: onCondValue, logic: o.logic, op: OpNeq, col: o.column, val: val})
 	return o.group
 }
 
@@ -219,7 +247,7 @@ func placeholders(n int) string {
 
 // ─── JOIN 构建 ───
 
-func buildJoin(b Backend, j joinClause, idx *int) string {
+func buildJoin(b Backend, j joinClause, idx *int, args *[]any) string {
 	var sb strings.Builder
 
 	// JOIN 类型关键字
@@ -233,8 +261,7 @@ func buildJoin(b Backend, j joinClause, idx *int) string {
 		sb.WriteString("(")
 		sb.WriteString(subSQL)
 		sb.WriteString(")")
-		// 子查询参数已经通过 buildWithOffset 累加到 idx
-		_ = subArgs // 参数已在子查询构建时收集
+		*args = append(*args, subArgs...)
 	} else if j.cteName != "" {
 		sb.WriteString(j.cteName)
 	} else {
@@ -255,10 +282,11 @@ func buildJoin(b Backend, j joinClause, idx *int) string {
 			}
 			switch c.kind {
 			case onCondEq:
-				fmt.Fprintf(&sb, "%s = %s", b.QuoteIdent(c.left), b.QuoteIdent(c.right))
+				fmt.Fprintf(&sb, "%s = %s", quoteQualifiedColumn(b, c.left), quoteQualifiedColumn(b, c.right))
 			case onCondValue:
 				*idx++
-				fmt.Fprintf(&sb, "%s %s %s", b.QuoteIdent(c.col), OpEq, b.Placeholder(*idx))
+				fmt.Fprintf(&sb, "%s %s %s", quoteQualifiedColumn(b, c.col), c.op, b.Placeholder(*idx))
+				*args = append(*args, c.val)
 			case onCondGroup:
 				sb.WriteString("(")
 				for gi, gc := range c.sub {
@@ -268,14 +296,19 @@ func buildJoin(b Backend, j joinClause, idx *int) string {
 					switch gc.kind {
 					case onCondValue:
 						*idx++
-						fmt.Fprintf(&sb, "%s %s %s", b.QuoteIdent(gc.col), OpEq, b.Placeholder(*idx))
+						fmt.Fprintf(&sb, "%s %s %s", quoteQualifiedColumn(b, gc.col), gc.op, b.Placeholder(*idx))
+						*args = append(*args, gc.val)
 					case onCondRaw:
+						*idx += len(gc.rawVal)
 						sb.WriteString(gc.rawSQL)
+						*args = append(*args, gc.rawVal...)
 					}
 				}
 				sb.WriteString(")")
 			case onCondRaw:
+				*idx += len(c.rawVal)
 				sb.WriteString(c.rawSQL)
+				*args = append(*args, c.rawVal...)
 			}
 		}
 	}

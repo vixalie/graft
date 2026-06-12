@@ -342,7 +342,7 @@ func TestJoin(t *testing.T) {
 		On("users.dept_id", "d.id").
 		Build(Mssql)
 	eq(t, "join", sql, args,
-		"SELECT id, name, d.name AS dept_name FROM [users] INNER JOIN [departments] AS d ON [users.dept_id] = [d.id]", nil)
+		"SELECT id, name, d.name AS dept_name FROM [users] INNER JOIN [departments] AS d ON [users].[dept_id] = [d].[id]", nil)
 }
 
 func TestJoinWithParamCondition(t *testing.T) {
@@ -513,7 +513,8 @@ func TestSimpleCTE(t *testing.T) {
 		WithCTE("recent_users", Select("id", "name").From("users").AndWhere("status").Eq("active")).
 		Build()
 	eq(t, "simple cte", sql, args,
-		"SELECT id, name FROM `users`")
+		"WITH recent_users AS (SELECT id, name FROM `users` WHERE `status` = ?) SELECT id, name FROM `users`",
+		[]any{"active"})
 }
 
 // ─── 23. HAVING ───

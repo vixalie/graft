@@ -22,8 +22,8 @@ func (o Op) String() string { return string(o) }
 type LogicOp string
 
 const (
-	LogicAnd LogicOp = "AND "
-	LogicOr  LogicOp = "OR "
+	LogicAnd LogicOp = " AND "
+	LogicOr  LogicOp = " OR "
 )
 
 func (l LogicOp) String() string { return string(l) }
