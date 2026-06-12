@@ -65,6 +65,14 @@ func Select(columns ...string) *QueryBuilder {
 }
 
 // SelectRaw 创建一个 SELECT 查询，列作为原始表达式。
+//
+// 与 Select 的关系：
+//   - 当前版本下，SelectRaw 与 Select 完全等价（均不自动加引号包裹列名）。
+//   - 未来若 Select 增加自动引号逻辑，SelectRaw 将保留为"原始表达式"语义。
+//
+// 当前用法建议：
+//   - 若列名是简单标识符（如 "id", "name"），用 Select。
+//   - 若列名是表达式（如 "COUNT(*)"），仍用 Select 或 SelectRaw 均可。
 func SelectRaw(columns ...string) *QueryBuilder {
 	return &QueryBuilder{selectMode: true, columns: columns}
 }
@@ -238,6 +246,15 @@ func (qb *QueryBuilder) Values(vals ...any) *QueryBuilder {
 	return qb
 }
 
+// Rows 设置 INSERT 的多行数据（替换语义）。
+//
+// 与 Values() 的关系：
+//   - Values(vals...) → 追加单行到现有行列表
+//   - Rows(rows...)   → 替换全部行（丢弃之前通过 Values() 添加的行）
+//
+// 若需保留之前通过 Values() 添加的行，请改用 Values() 而非 Rows()。
+//
+// Rows 同时会校验每行列数与 Columns() 一致，不一致时 panic。
 func (qb *QueryBuilder) Rows(rows ...[]any) *QueryBuilder {
 	if len(rows) == 0 {
 		return qb
