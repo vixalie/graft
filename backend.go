@@ -36,7 +36,7 @@ type Backend interface {
 var (
 	Postgres Backend = &postgresBackend{}
 	Mysql    Backend = &mysqlBackend{}
-	MariaDB  Backend = &mysqlBackend{}
+	MariaDB  Backend = &mariaDBBackend{}
 	Mssql    Backend = &mssqlBackend{}
 	Sqlite   Backend = &sqliteBackend{}
 )
@@ -258,6 +258,52 @@ func (b *sqliteBackend) SupportsJoinType(jt joinType) bool {
 	return jt != joinRight && jt != joinFull
 }
 func (b *sqliteBackend) SupportsUpsertSyntax(a ConflictAction) bool { return true }
+
+// ─── MariaDB ───
+//
+// MariaDB 10.11+ 支持 PostgreSQL 风格的 ON CONFLICT DO NOTHING。
+// 其余语义（占位符、引号、LIMIT/OFFSET、ON DUPLICATE KEY UPDATE）继承自 MySQL。
+// 早期版本（< 10.11）的 DO NOTHING 请改用 INSERT IGNORE 走 Raw 路径。
+
+type mariaDBBackend struct{}
+
+func (b *mariaDBBackend) Placeholder(i int) string { return "?" }
+
+func (b *mariaDBBackend) QuoteIdent(name string) string { return "`" + name + "`" }
+
+func (b *mariaDBBackend) LimitOffset(limit, offset *int) string {
+	if limit == nil && offset == nil {
+		return ""
+	}
+	var lim, off int
+	if limit != nil {
+		lim = *limit
+	}
+	if offset != nil {
+		off = *offset
+	}
+	switch {
+	case limit != nil && offset != nil:
+		return fmt.Sprintf("LIMIT %d OFFSET %d", lim, off)
+	case limit != nil:
+		return fmt.Sprintf("LIMIT %d", lim)
+	default:
+		return fmt.Sprintf("OFFSET %d", off)
+	}
+}
+
+func (b *mariaDBBackend) Returning(columns []string) *string { return nil }
+
+func (b *mariaDBBackend) OnConflict(columns []string, action ConflictAction, set []SetClause) string {
+	if action == ConflictDoNothing {
+		return fmt.Sprintf("ON CONFLICT (%s) DO NOTHING", joinStrings(columns, ", "))
+	}
+	// DO UPDATE 走 MySQL 的 ON DUPLICATE KEY UPDATE
+	return (&mysqlBackend{}).OnConflict(columns, action, set)
+}
+
+func (b *mariaDBBackend) SupportsJoinType(jt joinType) bool          { return true }
+func (b *mariaDBBackend) SupportsUpsertSyntax(a ConflictAction) bool { return true }
 
 // ─── helper ───
 

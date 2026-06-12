@@ -803,3 +803,14 @@ func TestOnGroupInMssql(t *testing.T) {
 		"SELECT * FROM [a] INNER JOIN [b] AS b ON [a].[id] = [b].[a_id] AND ([b].[status] IN (@p1, @p2))",
 		[]any{"active", "pending"})
 }
+
+// ─── 35. MariaDB 独立方言 ───
+
+func TestMariaDBOnConflictDoNothing(t *testing.T) {
+	sql, args := InsertInto("users").Columns("id", "name").Values(1, "alice").
+		OnConflict([]string{"id"}, ConflictDoNothing).
+		Build(MariaDB)
+	eq(t, "mariadb on conflict do nothing", sql, args,
+		"INSERT INTO `users` (`id`, `name`) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+		[]any{1, "alice"})
+}
