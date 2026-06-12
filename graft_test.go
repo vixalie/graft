@@ -814,3 +814,16 @@ func TestMariaDBOnConflictDoNothing(t *testing.T) {
 		"INSERT INTO `users` (`id`, `name`) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
 		[]any{1, "alice"})
 }
+
+// ─── 36. Having 追加语义 ───
+
+func TestMultipleHavingAppends(t *testing.T) {
+	sql, args := Select("dept", "COUNT(*) AS cnt").From("users").
+		GroupBy("dept").
+		Having(func(g *GroupBuilder) { g.AndWhere("cnt").Gt(5) }).
+		Having(func(g *GroupBuilder) { g.AndWhere("dept").Eq("eng") }).
+		Build()
+	eq(t, "multiple having appends", sql, args,
+		"SELECT dept, COUNT(*) AS cnt FROM `users` GROUP BY dept HAVING `cnt` > ? AND `dept` = ?",
+		[]any{5, "eng"})
+}

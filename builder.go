@@ -328,7 +328,7 @@ func (qb *QueryBuilder) GroupBy(columns ...string) *QueryBuilder {
 func (qb *QueryBuilder) Having(fn func(*GroupBuilder)) *QueryBuilder {
 	g := &GroupBuilder{}
 	fn(g)
-	qb.having = g.groups
+	qb.having = append(qb.having, g.groups...)
 	return qb
 }
 
