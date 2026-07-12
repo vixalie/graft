@@ -247,6 +247,18 @@ go tool cover -html=coverage.out
   - `chore` - 构建/工具/配置
 - Commit 内容使用中文、祈使句、现在时态、句尾无句号
 
+#### Commit 提交流程
+
+在生成 commit message 后，**必须先展示给用户确认**，不可直接执行 `git commit`。
+
+流程：
+1. Agent 根据 diff 生成符合规范的 commit message
+2. 展示生成的 message，等待用户明确回应
+3. 用户有三种选择：
+   - **确认** → 执行 `git commit`
+   - **重新生成** → 根据用户反馈修改 message 后重新展示
+   - **取消** → 放弃本次 commit 操作
+
 ### Backend 实现顺序（新增方言时）
 1. 实现 `Backend` interface 的 5 个方法
 2. 注册全局变量
