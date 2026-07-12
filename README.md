@@ -25,6 +25,7 @@
 - [x] CTE：简单 CTE 与递归 CTE（`WITH RECURSIVE`）
 - [x] RETURNING / OUTPUT：Postgres / SQLite / MSSQL
 - [x] UPSERT：ON CONFLICT (Postgres / SQLite) / ON DUPLICATE KEY (MySQL)
+- [x] 存储过程调用：独立 `ProcBuilder`，支持 PG FUNCTION / PROCEDURE / SCALAR、MySQL/MariaDB `CALL`、MSSQL `EXEC`，含命名参数与 OUT/INOUT 方向标记
 - [x] GROUP BY / HAVING / ORDER BY / LIMIT / OFFSET
 - [x] 函数表达式条件：`AndWhereExpr` / `OrWhereExpr`，适用于 HAVING 等聚合场景
 - [x] 可选列引用：`SelectIdent` / `GroupByIdent`，智能处理 `AS` 别名
@@ -196,6 +197,111 @@ sql, args := graft.InsertInto("users").
     }).
     Build(graft.Postgres)
 ```
+
+### 存储过程调用
+
+`ProcBuilder` 与 `QueryBuilder` 完全解耦，专门构建跨后端的存储过程/函数调用 SQL。仅生成 `(string, []any)`，不执行、不连接数据库。
+
+```go
+// PG 默认（FUNCTION）：SELECT * FROM "get_user"($1, $2)
+sql, args := graft.Call("get_user", graft.Postgres).
+    Args(42, "active").
+    Build()
+// sql:  SELECT * FROM "get_user"($1, $2)
+// args: [42, "active"]
+
+// MySQL / MariaDB：CALL `proc`(?, ?)
+sql, args = graft.Call("proc", graft.Mysql).
+    Arg(1).
+    Build()
+// sql:  CALL `proc`(?)
+// args: [1]
+
+// MSSQL：EXEC [proc] @p1, @p2
+sql, args = graft.Call("proc", graft.Mssql).
+    Args(1, "active").
+    Build()
+// sql:  EXEC [proc] @p1, @p2
+```
+
+后端语法差异：
+
+| 后端       | 默认形态                       | 备选形态                          |
+| ---------- | ------------------------------ | --------------------------------- |
+| Postgres   | `SELECT * FROM "f"($1, $2)`    | `CALL "p"($1, $2)` (`AsProcedure`) / `SELECT "f"($1)` (`AsScalar`) |
+| MySQL      | `CALL \`p\`(?, ?)`             | —                                 |
+| MariaDB    | `CALL \`p\`(?, ?)`             | —                                 |
+| MSSQL      | `EXEC [p] @p1, @p2`            | —                                 |
+| SQLite     | panic（不支持存储过程）        | —                                 |
+
+支持 schema 限定名（`"myschema"."proc"` / `[dbo].[proc]`），通过 `quoteQualifiedColumn` 自动分段引用。
+
+**位置参数 / 命名参数：**
+
+```go
+// 位置参数（Arg 单值 / Args 多值可链式混用）
+graft.Call("proc", graft.Postgres).Arg(1).Args(2, 3).Build()
+// SELECT * FROM "proc"($1, $2, $3)
+
+// 命名参数——按后端能力生成不同语法
+graft.Call("create_user", graft.Postgres).
+    Param("name", "Alice").Param("age", 30).
+    Build()
+// SELECT * FROM "create_user"(name => $1, age => $2)
+
+graft.Call("create_user", graft.Mssql).
+    Param("name", "Alice").Param("age", 30).
+    Build()
+// EXEC [create_user] @name = @p1, @age = @p2
+
+// MySQL / MariaDB 静默退化为位置参数（名称仅作文档）
+graft.Call("create_user", graft.Mysql).Param("name", "Alice").Build()
+// CALL `create_user`(?)
+```
+
+参数名支持 `@` 前缀（自动去除）；空名或仅 `"@"` 立即 panic。位置参数与命名参数不能混用（`Build()` 时 panic）。
+
+**PG PROCEDURE 与标量函数：**
+
+```go
+// PROCEDURE 风格（PG14+）：CALL "p"($1, $2)
+graft.Call("update_inventory", graft.Postgres).
+    AsProcedure().
+    Args(1001, 5).
+    Build()
+// CALL "update_inventory"($1, $2)
+
+// 标量函数：SELECT "f"($1)
+graft.Call("count_users", graft.Postgres).
+    AsScalar().
+    Args(1).
+    Build()
+// SELECT "count_users"($1)
+```
+
+`AsProcedure()` / `AsScalar()` 仅在 PG 上生效（其他后端 no-op），两者互斥（同时设置时 `Build()` panic）。
+
+**参数方向（OUT / INOUT）：**
+
+```go
+// MSSQL：生成 @pN OUTPUT，搭配 sql.Out{} 读取返回值
+var outVal int
+graft.Call("usp_GetOrder", graft.Mssql).
+    Arg(1001).
+    ArgOut(&outVal).
+    Build()
+// EXEC [usp_GetOrder] @p1, @p2 OUTPUT
+// args: [1001, &outVal]
+```
+
+| 后端       | `ArgOut` / `ArgInOut` 行为                                                     |
+| ---------- | ------------------------------------------------------------------------------ |
+| MSSQL      | 生成 `OUTPUT` 关键字，`sql.Out{Dest: &var}` 由驱动填充                          |
+| PostgreSQL | 调用侧无关键字，值仍出现在参数列表（CALL 模式下通过结果集行返回）               |
+| MySQL      | panic（OUT 需用户变量，走 `Raw()` 逃生舱）                                     |
+| MariaDB    | panic（同 MySQL）                                                              |
+
+`ArgOut` 与 `ArgInOut` 在 SQL 上生成相同的 `OUTPUT`，差异仅由过程定义与 `sql.Out{}` 体现。
 
 ### 条件执行
 
