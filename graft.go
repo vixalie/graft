@@ -17,4 +17,14 @@
 //
 //	// SELECT "id", "name" FROM "users" WHERE "status" = $1
 //	// args: ["active"]
+//
+// # 存储过程调用
+//
+// ProcBuilder 用于生成存储过程/函数的调用 SQL（同 SELECT/JOIN 等 CRUD 操作
+// 互不耦合，按各后端方言自动适配关键字和占位符风格）：
+//
+//	sql, args := graft.Call("get_user", graft.Postgres).Args(42).Build()
+//
+//	// SELECT * FROM "get_user"($1)
+//	// args: [42]
 package graft
